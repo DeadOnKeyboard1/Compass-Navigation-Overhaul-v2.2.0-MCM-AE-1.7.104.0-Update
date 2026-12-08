@@ -139,7 +139,19 @@ namespace CNO::HUDDiscovery
 
 			std::deque<Node> queue;
 			std::vector<RE::GFxValue> seen;
+			constexpr std::size_t kMaxVisited = 384;
+			constexpr std::uint8_t kMaxDepth = 7;
 			seen.reserve(256);
+			// Mark objects as soon as they are queued. Multiple aliases otherwise
+			// inflate the frontier and repeat string construction before discovery.
+			auto canEnqueue = [&](const RE::GFxValue& a_value) {
+				if (seen.size() >= kMaxVisited ||
+					std::ranges::any_of(seen, [&](const RE::GFxValue& a_other) { return a_other == a_value; })) {
+					return false;
+				}
+				seen.push_back(a_value);
+				return true;
+			};
 
 			constexpr std::array<std::string_view, 5> roots{
 				"_level0.HUDMovieBaseInstance",
@@ -151,28 +163,13 @@ namespace CNO::HUDDiscovery
 
 			for (auto rootPath : roots) {
 				RE::GFxValue root;
-				if (a_movie->GetVariable(&root, rootPath.data()) && root.IsObject()) {
+				if (a_movie->GetVariable(&root, rootPath.data()) && root.IsObject() && canEnqueue(root)) {
 					queue.push_back({ root, std::string(rootPath), 0 });
 				}
 			}
-
-			auto alreadySeen = [&](const RE::GFxValue& a_value) {
-				return std::ranges::any_of(seen, [&](const RE::GFxValue& other) { return other == a_value; });
-			};
-
-			constexpr std::size_t kMaxVisited = 384;
-			constexpr std::uint8_t kMaxDepth = 7;
-			std::size_t visited = 0;
-
-			while (!queue.empty() && visited < kMaxVisited) {
+			while (!queue.empty()) {
 				Node node = std::move(queue.front());
 				queue.pop_front();
-
-				if (!node.value.IsObject() || alreadySeen(node.value)) {
-					continue;
-				}
-				seen.push_back(node.value);
-				++visited;
 
 				if (node.value.IsDisplayObject()) {
 					const int score = a_scorer(node.value);
@@ -181,12 +178,12 @@ namespace CNO::HUDDiscovery
 					}
 				}
 
-				if (node.depth >= kMaxDepth) {
+				if (node.depth >= kMaxDepth || seen.size() >= kMaxVisited) {
 					continue;
 				}
 
 				node.value.VisitMembers([&](const char* a_name, const RE::GFxValue& member) {
-					if (!a_name || IsSkippableMember(a_name) || !member.IsDisplayObject() || alreadySeen(member)) {
+					if (!a_name || IsSkippableMember(a_name) || !member.IsDisplayObject() || !canEnqueue(member)) {
 						return;
 					}
 					std::string childPath = node.path;

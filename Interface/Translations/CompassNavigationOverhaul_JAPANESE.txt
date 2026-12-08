@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	マーカーまでの距離をメートル法で表示しま
 $CNO_UseMetric_Title	メートル法を使用
 $CNO_WalkingDelay_Desc	歩行中にクエスト一覧を表示するまでの遅延です。
 $CNO_WalkingDelay_Title	歩行時の遅延
+$CNO_SMF_PageMarkers	マーカー
+$CNO_SMF_PageDiagnostics	診断
+$CNO_SMF_LogLevel	ログレベル
+$CNO_SMF_Trace	トレース
+$CNO_SMF_Debug	デバッグ
+$CNO_SMF_Info	情報
+$CNO_SMF_Warning	警告
+$CNO_SMF_Error	エラー
+$CNO_SMF_Critical	重大
+$CNO_SMF_Off	無効
+$CNO_SMF_Save	保存
+$CNO_SMF_Defaults	既定値に戻す
+$CNO_SMF_Reload	再読み込み
+$CNO_SMF_Unsaved	未保存の変更
+$CNO_SMF_Saved	保存しました
+$CNO_SMF_Reloaded	設定を再読み込みしました
+$CNO_SMF_SaveFailed	保存できませんでした
+$CNO_SMF_TaskUnavailable	SKSE タスクインターフェースを利用できません

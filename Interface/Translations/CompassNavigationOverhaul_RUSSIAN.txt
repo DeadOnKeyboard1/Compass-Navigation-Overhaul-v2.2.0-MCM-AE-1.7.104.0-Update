@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Показывать расстояния до маркер�
 $CNO_UseMetric_Title	Метрические единицы
 $CNO_WalkingDelay_Desc	Задержка перед показом списка заданий во время ходьбы.
 $CNO_WalkingDelay_Title	Задержка при ходьбе
+$CNO_SMF_PageMarkers	Метки
+$CNO_SMF_PageDiagnostics	Диагностика
+$CNO_SMF_LogLevel	Уровень журнала
+$CNO_SMF_Trace	Трассировка
+$CNO_SMF_Debug	Отладка
+$CNO_SMF_Info	Информация
+$CNO_SMF_Warning	Предупреждение
+$CNO_SMF_Error	Ошибка
+$CNO_SMF_Critical	Критический
+$CNO_SMF_Off	Отключено
+$CNO_SMF_Save	Сохранить
+$CNO_SMF_Defaults	Настройки по умолчанию
+$CNO_SMF_Reload	Перезагрузить
+$CNO_SMF_Unsaved	Несохранённые изменения
+$CNO_SMF_Saved	Сохранено
+$CNO_SMF_Reloaded	Настройки перезагружены
+$CNO_SMF_SaveFailed	Ошибка сохранения
+$CNO_SMF_TaskUnavailable	Интерфейс задач SKSE недоступен

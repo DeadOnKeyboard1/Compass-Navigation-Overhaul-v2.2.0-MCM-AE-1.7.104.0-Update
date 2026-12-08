@@ -1,4 +1,6 @@
 #include "Settings.h"
+#include "SettingsMenu.h"
+#include "SettingsSnapshot.h"
 
 #include "REX/W32.h"
 
@@ -9,7 +11,6 @@
 #include "HUDDiscovery.h"
 #include "HUDMarkerManager.h"
 #include "QuestItemList.h"
-#include "Test.h"
 
 #include "Hooks.h"
 
@@ -21,14 +22,15 @@ void InfinityUIMessageListener(SKSE::MessagingInterface::Message* a_msg);
 
 namespace
 {
-	std::optional<CNO::HUDDiscovery::LocatedDisplayObject> ResolveCompass(RE::GFxMovieView* a_movie)
-	{
-		return CNO::HUDDiscovery::FindCompass(a_movie);
-	}
+	using CoMAP = hooks::compat::MapMarkerFramework;
 
-	std::optional<CNO::HUDDiscovery::LocatedDisplayObject> ResolveQuestItemList(RE::GFxMovieView* a_movie)
+	RE::GFxMovieView* patchingMovie = nullptr;
+	std::optional<IUI::GFxDisplayObject> patchedCompass;
+
+	void ClearCoMAPCandidate()
 	{
-		return CNO::HUDDiscovery::FindQuestItemList(a_movie);
+		CoMAP::BindCompassMovie(nullptr, nullptr);
+		patchedCompass.reset();
 	}
 
 	void LogCompatibilityReport(RE::GFxMovieView* a_movie, std::string_view a_movieUrl)
@@ -89,9 +91,8 @@ namespace
 }
 
 
-void TriggerLayoutRefresh()
+static void RefreshLayout()
 {
-	settings::Reload();
 	if (auto questList = QuestItemList::GetSingleton(); questList && questList->IsReady())
 	{
 		questList->UpdateLayout();
@@ -100,59 +101,42 @@ void TriggerLayoutRefresh()
 	{
 		compass->UpdateLayout();
 	}
+	settings_menu::SyncFromGame();
 }
 
-class MenuOpenCloseHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+void TriggerLayoutRefresh()
 {
-public:
-	static MenuOpenCloseHandler* GetSingleton()
-	{
-		static MenuOpenCloseHandler singleton;
-		return &singleton;
-	}
+	settings::Reload();
+	RefreshLayout();
+}
 
-	RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
-	{
-		if (!a_event)
-		{
-			return RE::BSEventNotifyControl::kContinue;
-		}
-
-		logger::debug("MenuOpenCloseEvent: menuName={}, opening={}", a_event->menuName.c_str(), a_event->opening);
-
-		if (!a_event->opening && (a_event->menuName == RE::JournalMenu::MENU_NAME || a_event->menuName == "Journal Menu"))
-		{
-			logger::info("Journal menu closed - reloading settings and updating UI layout...");
-
-			// MCM Helper can finish writing its INI at menu close. Prefer one next-frame
-			// refresh so we read the final file exactly once; fall back to an immediate
-			// refresh only if SKSE's task interface is unavailable.
-			if (auto task = SKSE::GetTaskInterface())
-			{
-				task->AddTask([]() {
-					TriggerLayoutRefresh();
-				});
-			}
-			else
-			{
-				TriggerLayoutRefresh();
-			}
-		}
-
-		return RE::BSEventNotifyControl::kContinue;
-	}
-};
-
-void RegisterMenuObserver()
+bool PostSettingsTask(std::function<void()> a_task)
 {
-	static std::atomic_bool registered = false;
-	if (!registered)
-	{
-		if (auto ui = RE::UI::GetSingleton())
-		{
-			ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuOpenCloseHandler::GetSingleton());
-			registered = true;
-			logger::info("Registered MenuOpenCloseEvent sink for live MCM layout updates!");
+	if (const auto task = SKSE::GetTaskInterface()) {
+		task->AddTask(std::move(a_task));
+		return true;
+	}
+	return false;
+}
+
+void RefreshPreviewLayout(const settings::Snapshot& a_previous)
+{
+	const auto current = settings::CaptureSnapshot();
+	if (auto* compass = CNO::Compass::GetSingleton(); compass && compass->IsReady()) {
+		if (a_previous.compass_offsetX != current.compass_offsetX ||
+			a_previous.compass_offsetY != current.compass_offsetY ||
+			a_previous.compass_scale != current.compass_scale) {
+			compass->UpdateLayout();
+		} else if (a_previous.display_useMetricUnits != current.display_useMetricUnits) {
+			compass->SetUnits(current.display_useMetricUnits);
+		}
+	}
+	if (auto* list = QuestItemList::GetSingleton(); list && list->IsReady()) {
+		if (a_previous.questlist_positionX != current.questlist_positionX ||
+			a_previous.questlist_positionY != current.questlist_positionY ||
+			a_previous.questlist_scale != current.questlist_scale ||
+			a_previous.questlist_maxHeight != current.questlist_maxHeight) {
+			list->UpdateLayout();
 		}
 	}
 }
@@ -167,8 +151,8 @@ void SKSEMessageListener(SKSE::MessagingInterface::Message* a_msg)
 	if (a_msg->type == SKSE::MessagingInterface::kDataLoaded)
 	{
 		hooks::compat::AlternatePerspective::OnDataLoaded();
-		RegisterMenuObserver();
 		TriggerLayoutRefresh();
+		settings_menu::Register();
 	}
 	else if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame)
 	{
@@ -179,7 +163,6 @@ void SKSEMessageListener(SKSE::MessagingInterface::Message* a_msg)
 	{
 		CNO::HUDMarkerManager::GetSingleton()->ResetRuntimeState(
 			a_msg->type == SKSE::MessagingInterface::kNewGame ? "new game" : "post-load game");
-		RegisterMenuObserver();
 		TriggerLayoutRefresh();
 	}
 
@@ -226,13 +209,13 @@ void InfinityUIMessageListener(SKSE::MessagingInterface::Message* a_msg)
 			return;
 		}
 		auto* movieDef = message->movie->GetMovieDef();
-		if (!movieDef || !movieDef->GetFileURL()) {
-			logger::warn("InfinityUI message movie has no movie definition/URL; ignoring it");
-			return;
-		}
-		std::string_view movieUrl = movieDef->GetFileURL();
-
-		bool isHUDMovie = movieUrl.find("HUDMenu") != std::string::npos;
+		const char* url = movieDef ? movieDef->GetFileURL() : nullptr;
+		const std::string_view movieUrl = url ? url : "";
+		constexpr std::string_view hudName = "hudmenu";
+		bool isHUDMovie = !std::ranges::search(movieUrl, hudName, [](char a_character, char a_expected) {
+			if (a_character >= 'A' && a_character <= 'Z') { a_character += 'a' - 'A'; }
+			return a_character == a_expected;
+		}).empty();
 		if (!isHUDMovie) {
 			if (auto* ui = RE::UI::GetSingleton()) {
 				if (auto hudMenu = ui->GetMenu<RE::HUDMenu>(); hudMenu && hudMenu->uiMovie.get() == message->movie) {
@@ -244,157 +227,90 @@ void InfinityUIMessageListener(SKSE::MessagingInterface::Message* a_msg)
 			return;
 		}
 
-		switch (a_msg->type)
-		{
-		case IUI::API::Message::Type::kStartLoadInstances:
-			// Reset marker/focus state before releasing the old HUD binding. The reset
-			// touches only C++ runtime state and does not invoke Scaleform during patching.
+		const auto type = a_msg->type;
+		using Type = IUI::API::Message::Type;
+		if (type == Type::kStartLoadInstances) {
 			CNO::HUDMarkerManager::GetSingleton()->ResetRuntimeState("InfinityUI HUD rebuild");
-			// Release managed Scaleform values while the old HUD movie is still alive.
 			CNO::Compass::InvalidateSingleton();
 			QuestItemList::InvalidateSingleton();
-			Test::InvalidateSingleton();
-			hooks::compat::MapMarkerFramework::compassMovieDef = nullptr;
+			ClearCoMAPCandidate();
+			patchingMovie = message->movie;
 			logger::info("Started loading HUD patches; invalidated cached Scaleform instances");
-			break;
-		case IUI::API::Message::Type::kPreReplaceInstance:
-			if (auto preReplaceMessage = IUI::API::TranslateAs<IUI::API::PreReplaceInstanceMessage>(a_msg);
-				preReplaceMessage && preReplaceMessage->originalInstance.IsDisplayObject() &&
-				CNO::HUDDiscovery::LooksLikeCompass(preReplaceMessage->originalInstance))
-			{
-				IUI::GFxDisplayObject original{ preReplaceMessage->originalInstance, message->movie };
-				CNO::Compass::InitSingleton(original, "<InfinityUI-pre-replace>");
-				if (auto compass = CNO::Compass::GetSingleton(); compass && compass->IsReady()) {
-					logger::debug("Before replacing runtime compass (capability score={})",
-						CNO::HUDDiscovery::CompassScore(preReplaceMessage->originalInstance));
-				}
+			return;
+		}
+
+		if (type == Type::kPostInitExtensions) {
+			if (!IUI::API::TranslateAs<IUI::API::PostInitExtensionsMessage>(a_msg) || patchingMovie) {
+				return;
 			}
-			break;
-		case IUI::API::Message::Type::kPostPatchInstance:
-			if (auto postPatchMessage = IUI::API::TranslateAs<IUI::API::PostPatchInstanceMessage>(a_msg);
-				postPatchMessage && postPatchMessage->newInstance.IsDisplayObject())
-			{
-				const int compassScore = CNO::HUDDiscovery::CompassScore(postPatchMessage->newInstance);
-				const int questScore = CNO::HUDDiscovery::QuestItemListScore(postPatchMessage->newInstance);
-				const bool isCompass = compassScore >= 70 && compassScore >= questScore;
-				const bool isQuestItemList = questScore >= 120 && questScore > compassScore;
-				if (!isCompass && !isQuestItemList) {
-					break;
-				}
+			auto* questList = QuestItemList::GetSingleton();
+			if (questList && questList->IsReady() && questList->GetMovieView() == message->movie) {
+				questList->AddToHudElements();
+				questList->UpdateLayout();
+				logger::debug("QuestItemList added to HUD elements");
+			}
+			return;
+		}
 
-				IUI::GFxDisplayObject newInstance{ postPatchMessage->newInstance, message->movie };
-				if (!newInstance.IsUsable()) {
-					logger::warn("InfinityUI returned an unusable CNO display object");
-					break;
-				}
+		if (message->movie != patchingMovie) {
+			return;
+		}
 
-				if (isCompass)
-				{
-					CNO::Compass::InitSingleton(newInstance, "<InfinityUI-post-patch>");
-					if (auto compass = CNO::Compass::GetSingleton())
-					{
-						// Do not invoke or introspect the replacement while InfinityUI is still
-						// mutating the HUD tree. FinishLoadInstances re-resolves the final object
-						// and performs SetupMod/layout after the patch batch is complete.
-						logger::debug("Bound post-patch compass candidate (score={})", compassScore);
-
-						if (hooks::compat::MapMarkerFramework::pluginInfo) {
-							// CoMAP needs the movie definition that owns the active compass symbols.
-							if (postPatchMessage->newInstanceMovieDef) {
-								hooks::compat::MapMarkerFramework::compassMovieDef = postPatchMessage->newInstanceMovieDef;
-							} else {
-								logger::warn("CoMAP compatibility: active compass movie definition was not provided; preserving fallback behaviour");
-							}
-						}
-					}
-				}
-				else if (isQuestItemList)
-				{
-					QuestItemList::InitSingleton(newInstance, "<InfinityUI-post-patch>", false);
-					if (auto questItemList = QuestItemList::GetSingleton(); questItemList && questItemList->IsReady()) {
-						// Initialization and layout are intentionally deferred until FinishLoadInstances.
-						logger::debug("Bound post-patch quest-list candidate (score={})", questScore);
+		switch (type) {
+		case Type::kPostPatchInstance:
+			if (const auto* patched = IUI::API::TranslateAs<IUI::API::PostPatchInstanceMessage>(a_msg);
+				CoMAP::pluginInfo && patched && CNO::HUDDiscovery::LooksLikeCompass(patched->newInstance)) {
+				const auto& instance = patched->newInstance;
+				if (CNO::HUDDiscovery::CompassScore(instance) >= CNO::HUDDiscovery::QuestItemListScore(instance)) {
+					ClearCoMAPCandidate();
+					if (patched->newInstanceMovieDef) {
+						patchedCompass.emplace(instance, message->movie);
+						CoMAP::BindCompassMovie(message->movie, patched->newInstanceMovieDef);
 					}
 				}
 			}
 			break;
-		case IUI::API::Message::Type::kAbortPatchInstance:
-			if (auto abortPatchMessage = IUI::API::TranslateAs<IUI::API::AbortPatchInstanceMessage>(a_msg);
-				abortPatchMessage && abortPatchMessage->originalValue.IsDisplayObject())
-			{
-				if (CNO::HUDDiscovery::LooksLikeCompass(abortPatchMessage->originalValue)) {
-					CNO::Compass::InvalidateSingleton();
-					hooks::compat::MapMarkerFramework::compassMovieDef = nullptr;
-					logger::error("Aborted replacement of a runtime compass candidate (score={})",
-						CNO::HUDDiscovery::CompassScore(abortPatchMessage->originalValue));
-				} else if (CNO::HUDDiscovery::LooksLikeQuestItemList(abortPatchMessage->originalValue)) {
-					QuestItemList::InvalidateSingleton();
-					logger::error("Aborted replacement of a runtime quest-list candidate (score={})",
-						CNO::HUDDiscovery::QuestItemListScore(abortPatchMessage->originalValue));
-				}
+		case Type::kAbortPatchInstance:
+			if (const auto* aborted = IUI::API::TranslateAs<IUI::API::AbortPatchInstanceMessage>(a_msg);
+				aborted && patchedCompass && static_cast<const RE::GFxValue&>(*patchedCompass) == aborted->originalValue) {
+				ClearCoMAPCandidate();
 			}
 			break;
-		case IUI::API::Message::Type::kFinishLoadInstances:
-			if (auto finishLoadMessage = IUI::API::TranslateAs<IUI::API::FinishLoadInstancesMessage>(a_msg);
-				finishLoadMessage && finishLoadMessage->movie)
-			{
-				RE::GFxValue test;
-				if (finishLoadMessage->movie->GetVariable(&test, Test::path.data()) && test.IsDisplayObject()) {
-					Test::InitSingleton(IUI::GFxDisplayObject{ test, finishLoadMessage->movie });
-				}
-
-				// Re-resolve final HUD objects by behaviour/signature after all replacements.
-				// This supports renamed/reparented compass holders used by UI skins.
-				if (auto finalCompass = ResolveCompass(finishLoadMessage->movie)) {
-					CNO::Compass::InitSingleton(finalCompass->object, finalCompass->path);
-					if (auto compass = CNO::Compass::GetSingleton(); compass && compass->IsReady()) {
-						compass->SetupMod(finalCompass->object);
-						logger::info("Universal HUD detection bound compass '{}' (score={})", finalCompass->path, finalCompass->score);
-					}
-				} else {
-					CNO::Compass::InvalidateSingleton();
-					hooks::compat::MapMarkerFramework::compassMovieDef = nullptr;
-					logger::warn("Universal HUD detection could not identify a compass instance; CNO will leave this HUD untouched");
-				}
-
-				if (auto finalQuestList = ResolveQuestItemList(finishLoadMessage->movie)) {
-					QuestItemList::InitSingleton(finalQuestList->object, finalQuestList->path);
-					logger::info("Universal HUD detection bound quest list '{}' (score={})", finalQuestList->path, finalQuestList->score);
-				} else {
-					QuestItemList::InvalidateSingleton();
-					logger::info("No CNO quest-list overlay detected; focused compass functionality remains active without it");
-				}
-
-			}
-			else
-			{
-				CNO::Compass::InvalidateSingleton();
-				QuestItemList::InvalidateSingleton();
-				Test::InvalidateSingleton();
-				hooks::compat::MapMarkerFramework::compassMovieDef = nullptr;
-				logger::warn("InfinityUI FinishLoadInstances message was incomplete; invalidated provisional HUD bindings");
+		case Type::kFinishLoadInstances: {
+			patchingMovie = nullptr;
+			if (!IUI::API::TranslateAs<IUI::API::FinishLoadInstancesMessage>(a_msg)) {
+				ClearCoMAPCandidate();
+				logger::warn("InfinityUI FinishLoadInstances message was incomplete; HUD bindings are unavailable");
 				break;
 			}
-			RegisterMenuObserver();
-			TriggerLayoutRefresh();
+
+			const auto finalCompass = CNO::HUDDiscovery::FindCompass(message->movie);
+			if (!patchedCompass || !CNO::HUDDiscovery::IsSameObject(finalCompass, *patchedCompass)) {
+				ClearCoMAPCandidate();
+			} else {
+				patchedCompass.reset();
+			}
+
+			if (finalCompass) {
+				CNO::Compass::InitSingleton(finalCompass->object, finalCompass->path);
+				CNO::Compass::GetSingleton()->SetupMod();
+				logger::info("Universal HUD detection bound compass '{}' (score={})", finalCompass->path, finalCompass->score);
+			} else {
+				logger::warn("Universal HUD detection could not identify a compass instance; CNO will leave this HUD untouched");
+			}
+
+			if (auto finalQuestList = CNO::HUDDiscovery::FindQuestItemList(message->movie)) {
+				QuestItemList::InitSingleton(finalQuestList->object, finalQuestList->path);
+				logger::info("Universal HUD detection bound quest list '{}' (score={})", finalQuestList->path, finalQuestList->score);
+			} else {
+				logger::info("No CNO quest-list overlay detected; focused compass functionality remains active without it");
+			}
+
+			RefreshLayout();
 			LogCompatibilityReport(message->movie, movieUrl);
 			logger::info("Finished loading HUD patches");
 			break;
-		case IUI::API::Message::Type::kPostInitExtensions:
-			if (auto postInitExtMessage = IUI::API::TranslateAs<IUI::API::PostInitExtensionsMessage>(a_msg))
-			{
-				if (auto questItemList = QuestItemList::GetSingleton(); questItemList && questItemList->IsReady())
-				{
-					questItemList->AddToHudElements();
-
-					logger::debug("QuestItemList added to HUD elements");
-				}
-
-				RegisterMenuObserver();
-				TriggerLayoutRefresh();
-				logger::debug("Extensions initialization finished");
-			}
-			break;
+		}
 		default:
 			break;
 		}

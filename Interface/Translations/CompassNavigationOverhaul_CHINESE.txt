@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	使用公制單位顯示標記距離。
 $CNO_UseMetric_Title	使用公制單位
 $CNO_WalkingDelay_Desc	步行時顯示任務列表前的延遲。
 $CNO_WalkingDelay_Title	步行延遲
+$CNO_SMF_PageMarkers	標記
+$CNO_SMF_PageDiagnostics	診斷
+$CNO_SMF_LogLevel	記錄層級
+$CNO_SMF_Trace	追蹤
+$CNO_SMF_Debug	除錯
+$CNO_SMF_Info	資訊
+$CNO_SMF_Warning	警告
+$CNO_SMF_Error	錯誤
+$CNO_SMF_Critical	嚴重
+$CNO_SMF_Off	關閉
+$CNO_SMF_Save	儲存
+$CNO_SMF_Defaults	還原預設值
+$CNO_SMF_Reload	重新載入
+$CNO_SMF_Unsaved	有未儲存的變更
+$CNO_SMF_Saved	已儲存
+$CNO_SMF_Reloaded	已重新載入設定
+$CNO_SMF_SaveFailed	儲存失敗
+$CNO_SMF_TaskUnavailable	無法使用 SKSE 工作介面

@@ -46,7 +46,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	logger::info("Marker settings: undiscovered={}, enemies={}, interior={}, objectiveTarget={}",
 		settings::display::showUndiscoveredLocationMarkers, settings::display::showEnemyMarkers,
 		settings::display::showInteriorMarkers, settings::display::showObjectiveAsTarget);
-	logger::info("Succesfully loaded!");
+	logger::info("Successfully loaded!");
 
 	logger::set_level(settings::debug::logLevel, settings::debug::logLevel);
 

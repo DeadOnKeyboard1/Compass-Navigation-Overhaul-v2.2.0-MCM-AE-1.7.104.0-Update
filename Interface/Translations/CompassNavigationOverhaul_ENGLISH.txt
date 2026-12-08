@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Display marker distances using metric units.
 $CNO_UseMetric_Title	Use Metric Units
 $CNO_WalkingDelay_Desc	Delay before showing the quest list while walking.
 $CNO_WalkingDelay_Title	Walking Delay
+$CNO_SMF_PageMarkers	Markers
+$CNO_SMF_PageDiagnostics	Diagnostics
+$CNO_SMF_LogLevel	Log level
+$CNO_SMF_Trace	Trace
+$CNO_SMF_Debug	Debug
+$CNO_SMF_Info	Info
+$CNO_SMF_Warning	Warning
+$CNO_SMF_Error	Error
+$CNO_SMF_Critical	Critical
+$CNO_SMF_Off	Off
+$CNO_SMF_Save	Save
+$CNO_SMF_Defaults	Restore defaults
+$CNO_SMF_Reload	Reload
+$CNO_SMF_Unsaved	Unsaved changes
+$CNO_SMF_Saved	Saved
+$CNO_SMF_Reloaded	Settings reloaded
+$CNO_SMF_SaveFailed	Save failed
+$CNO_SMF_TaskUnavailable	SKSE task interface unavailable

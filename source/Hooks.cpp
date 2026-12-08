@@ -3,6 +3,7 @@
 #include "Settings.h"
 
 #include "HUDMarkerManager.h"
+#include "RE/G/GameSettingCollection.h"
 #include "RE/T/TESDataHandler.h"
 #include "utils/Geometry.h"
 
@@ -47,12 +48,13 @@ namespace hooks
 		if (!a_markerData) {
 			return std::nullopt;
 		}
-		const auto* begin = std::addressof(a_manager->scaleformMarkerData[0]);
-		const auto* end = begin + 49;
-		if (a_markerData < begin || a_markerData >= end) {
+		const auto begin = reinterpret_cast<std::uintptr_t>(std::addressof(a_manager->scaleformMarkerData[0]));
+		const auto address = reinterpret_cast<std::uintptr_t>(a_markerData);
+		constexpr auto stride = sizeof(RE::HUDMarker::ScaleformData);
+		if (address < begin || address - begin >= 49 * stride || (address - begin) % stride != 0) {
 			return std::nullopt;
 		}
-		return static_cast<std::uint32_t>(a_markerData - begin);
+		return static_cast<std::uint32_t>((address - begin) / stride);
 	}
 
 	namespace compat
@@ -128,9 +130,15 @@ namespace hooks
 			return false;
 		}
 
-		RE::TESObjectREFR* marker = RE::TESObjectREFR::LookupByHandle(a_refHandle).get();
+		const auto* compass = CNO::Compass::GetSingleton();
+		if (!player || !a_questTargetContext || !compass || !compass->IsReady()) {
+			return true;
+		}
+
+		const auto markerRef = RE::TESObjectREFR::LookupByHandle(a_refHandle);
+		auto* marker = markerRef.get();
 		auto markerIndex = TryGetMarkerIndex(a_hudMarkerManager, a_markerData);
-		if (!player || !marker || !markerIndex) {
+		if (!marker || !markerIndex) {
 			return true;
 		}
 
@@ -142,22 +150,8 @@ namespace hooks
 		// TESQuestTarget*. Some reverse-engineered layouts expose the direct target instead.
 		// Support both forms without dereferencing either candidate until pointer identity
 		// proves that it is one of the objective's known TESQuestTarget objects.
-		if (!a_questTargetContext) {
-			return true;
-		}
-
-		const auto* directTarget = static_cast<const RE::TESQuestTarget*>(a_questTargetContext);
-		RE::TESQuestTarget* slottedTarget = nullptr;
-		std::memcpy(&slottedTarget, a_questTargetContext, sizeof(slottedTarget));
-
 		auto& playerObjectives = GetPlayerObjectives(player);
-		const std::array<const RE::TESQuestTarget*, 2> candidates{ directTarget, slottedTarget };
-		for (std::size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex) {
-			const auto* candidate = candidates[candidateIndex];
-			if (!candidate || (candidateIndex > 0 && candidate == candidates[0])) {
-				continue;
-			}
-
+		const auto matchTarget = [&](const RE::TESQuestTarget* a_candidate) {
 			for (int ageIndex = static_cast<int>(playerObjectives.size()) - 1; ageIndex >= 0; --ageIndex) {
 				auto* playerObjective = std::addressof(playerObjectives[ageIndex]);
 				if (playerObjective->InstanceState != RE::QUEST_OBJECTIVE_STATE::kDisplayed) {
@@ -176,7 +170,7 @@ namespace hooks
 
 				for (std::uint32_t j = 0; j < questObjective->numTargets; ++j) {
 					auto* target = questObjective->targets[j];
-					if (!target || target != candidate) {
+					if (target != a_candidate) {
 						continue;
 					}
 
@@ -188,9 +182,19 @@ namespace hooks
 					if (trackingRef && trackingRef.native_handle() == a_refHandle) {
 						CNO::HUDMarkerManager::GetSingleton()->ProcessQuestMarker(
 							quest, playerObjective, ageIndex, marker, a_markerGotoFrame, *markerIndex);
+						return true;
 					}
-					return true;
 				}
+			}
+			return false;
+		};
+
+		const auto* directTarget = static_cast<const RE::TESQuestTarget*>(a_questTargetContext);
+		if (!matchTarget(directTarget)) {
+			const RE::TESQuestTarget* slottedTarget = nullptr;
+			std::memcpy(&slottedTarget, a_questTargetContext, sizeof(slottedTarget));
+			if (slottedTarget && slottedTarget != directTarget) {
+				matchTarget(slottedTarget);
 			}
 		}
 
@@ -216,7 +220,16 @@ namespace hooks
 
 			if (playerWorldspace && markerWorldspace && playerWorldspace != markerWorldspace)
 			{
-				if (!playerWorldspace->parentWorld && markerWorldspace->parentWorld == playerWorldspace) 
+				// Only merge a child worldspace into the player's parent map when that
+				// child explicitly reuses the parent's map data.  Checking parentWorld
+				// alone is too broad: map/worldspace mods can assign Tamriel as a
+				// parent to otherwise separate worldspaces. Only parent-map users should
+				// be treated as the player worldspace for compass location filtering.
+				const bool usesPlayerMapData =
+					markerWorldspace->parentWorld == playerWorldspace &&
+					markerWorldspace->parentUseFlags.all(RE::TESWorldSpace::ParentUseFlag::kUseMapData);
+
+				if (!playerWorldspace->parentWorld && usesPlayerMapData)
 				{
 					return playerWorldspace;
 				}
@@ -229,21 +242,50 @@ namespace hooks
 	bool UpdateLocations(const RE::HUDMarkerManager* a_hudMarkerManager, RE::HUDMarker::ScaleformData* a_markerData,
 						   RE::NiPoint3* a_pos, const RE::RefHandle& a_refHandle, std::uint32_t a_markerGotoFrame)
 	{
-		// IMPORTANT: this function replaces Skyrim's AddMarker call. Preserve the
-		// engine call first and make every CNO enhancement best-effort afterwards.
-		// Returning early before AddMarker is what caused normal compass markers to
-		// disappear while quest markers still worked.
-		auto* marker = RE::TESObjectREFR::LookupByHandle(a_refHandle).get();
-
-		// The original CNO option intentionally hides undiscovered locations. Only
-		// apply that filter when we can safely resolve valid map-marker data.
+		// This hook replaces Skyrim's AddMarker call for location markers. Original
+		// CNO applies the location-radius gate here before AddMarker.  The gate is
+		// required even though UpdateLocations has already performed its worldspace
+		// checks: map markers such as Dawnguard's Forgotten Vale marker can exist in
+		// the current map worldspace while being far outside compass range.
+		const auto markerRef = RE::TESObjectREFR::LookupByHandle(a_refHandle);
+		auto* marker = markerRef.get();
 		if (marker) {
-			if (auto* mapMarker = marker->extraList.GetByType<RE::ExtraMapMarker>(); mapMarker && mapMarker->mapData) {
-				if (!settings::display::showUndiscoveredLocationMarkers &&
-					!mapMarker->mapData->flags.all(RE::MapMarkerData::Flag::kVisible)) {
+			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+				const RE::NiPoint3 markerPos = util::GetRealPosition(marker);
+				const RE::NiPoint3 playerPos = util::GetRealPosition(player);
+				const float sqDistanceToMarker = playerPos.GetSquaredDistance(markerPos);
+
+				// Prefer the live GMST instead of trusting the private HUDMarkerManager
+				// radius field. This follows fHUDCompassLocationMaxDist overrides from
+				// Skyrim.esm or other mods and avoids another runtime-layout dependency.
+				std::optional<double> squareLimit;
+				if (auto* settings = RE::GameSettingCollection::GetSingleton()) {
+					if (auto* setting = settings->GetSetting("fHUDCompassLocationMaxDist");
+						setting && setting->GetType() == RE::Setting::Type::kFloat) {
+						const double maxDistance = setting->GetFloat();
+						if (std::isfinite(maxDistance) && maxDistance >= 0.0) {
+							squareLimit = maxDistance * maxDistance;
+						}
+					}
+				}
+				if (!squareLimit && a_hudMarkerManager) {
+					const float fallback = a_hudMarkerManager->sqRadiusToAddLocation;
+					if (std::isfinite(fallback) && fallback >= 0.0F) {
+						squareLimit = fallback;
+					}
+				}
+				if (squareLimit && sqDistanceToMarker >= *squareLimit) {
 					return false;
 				}
 			}
+		}
+
+		// The original CNO option intentionally hides undiscovered locations. Only
+		// apply that filter when we can safely resolve valid map-marker data.
+		auto* mapMarker = marker ? marker->extraList.GetByType<RE::ExtraMapMarker>() : nullptr;
+		if (mapMarker && mapMarker->mapData && !settings::display::showUndiscoveredLocationMarkers &&
+			!mapMarker->mapData->flags.all(RE::MapMarkerData::Flag::kVisible)) {
+			return false;
 		}
 
 		const bool added = HUDMarkerManager::AddMarker(a_hudMarkerManager, a_markerData, a_pos, a_refHandle, a_markerGotoFrame);
@@ -252,18 +294,13 @@ namespace hooks
 			return false;
 		}
 
-		if (!marker) {
-			return true;
-		}
-
-		auto* mapMarker = marker->extraList.GetByType<RE::ExtraMapMarker>();
 		if (!mapMarker || !mapMarker->mapData) {
 			return true;
 		}
 
 		if (auto markerIndex = TryGetMarkerIndex(a_hudMarkerManager, a_markerData)) {
 			CNO::HUDMarkerManager::GetSingleton()->ProcessLocationMarker(
-				mapMarker, marker, a_markerGotoFrame, *markerIndex, a_markerData);
+				mapMarker, marker, *markerIndex, a_markerData);
 		}
 		return true;
 	}
@@ -282,7 +319,8 @@ namespace hooks
 			return false;
 		}
 
-		auto* marker = RE::TESObjectREFR::LookupByHandle(a_refHandle).get();
+		const auto markerRef = RE::TESObjectREFR::LookupByHandle(a_refHandle);
+		auto* marker = markerRef.get();
 		if (!marker) {
 			return true;
 		}
@@ -293,7 +331,7 @@ namespace hooks
 		}
 
 		if (auto markerIndex = TryGetMarkerIndex(a_hudMarkerManager, a_markerData)) {
-			CNO::HUDMarkerManager::GetSingleton()->ProcessEnemyMarker(enemy, a_markerGotoFrame, *markerIndex);
+			CNO::HUDMarkerManager::GetSingleton()->ProcessEnemyMarker(enemy, *markerIndex);
 		}
 		return true;
 	}
@@ -309,13 +347,14 @@ namespace hooks
 			return false;
 		}
 
-		auto* marker = RE::TESObjectREFR::LookupByHandle(a_refHandle).get();
+		const auto markerRef = RE::TESObjectREFR::LookupByHandle(a_refHandle);
+		auto* marker = markerRef.get();
 		if (!marker) {
 			return true;
 		}
 
 		if (auto markerIndex = TryGetMarkerIndex(a_hudMarkerManager, a_markerData)) {
-			CNO::HUDMarkerManager::GetSingleton()->ProcessPlayerSetMarker(marker, a_markerGotoFrame, *markerIndex);
+			CNO::HUDMarkerManager::GetSingleton()->ProcessPlayerSetMarker(marker, *markerIndex);
 		}
 		return true;
 	}
@@ -332,11 +371,17 @@ namespace hooks
 
 	namespace compat
 	{
+		void MapMarkerFramework::BindCompassMovie(RE::GFxMovieView* a_owner, RE::GFxMovieDef* a_definition)
+		{
+			compassMovieView = a_definition ? a_owner : nullptr;
+			compassMovieDef = a_definition;
+		}
+
 		RE::GFxMovieDef* MapMarkerFramework::GetCompassMovieDef(void*, RE::GFxMovieView* a_movieView)
 		{
 			// During HUD rebuilds the CNO-patched movie definition is temporarily unavailable.
 			// Preserve CoMAP's original behaviour instead of returning a null/stale definition.
-			if (compassMovieDef) {
+			if (a_movieView && a_movieView == compassMovieView && compassMovieDef) {
 				return compassMovieDef;
 			}
 			return a_movieView ? a_movieView->GetMovieDef() : nullptr;

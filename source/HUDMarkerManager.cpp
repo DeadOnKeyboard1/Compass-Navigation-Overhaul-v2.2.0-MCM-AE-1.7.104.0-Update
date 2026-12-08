@@ -6,9 +6,39 @@
 
 #include "NND/NPCNameProvider.h"
 #include "utils/QuestText.h"
+#include "utils/MarkerFocus.h"
 
 namespace CNO
 {
+	namespace
+	{
+		std::string ResolveQuestMarkerDescription(const Compass::Marker& a_marker,
+			const RE::BGSInstancedQuestObjective* a_objective)
+		{
+			if (settings::display::showObjectiveAsTarget) {
+				return util::GetObjectiveDisplayText(a_objective);
+			}
+			if (auto* character = a_marker.ref->As<RE::Character>()) {
+				return NND::NPCNameProvider::GetSingleton()->GetName(character);
+			}
+			if (a_marker.ref->GetFormType() == RE::FormType::Reference) {
+				if (const auto linkedDoor = a_marker.ref->extraList.GetTeleportLinkedDoor().get()) {
+					if (auto* cell = linkedDoor->GetParentCell(); cell && cell->IsInteriorCell()) {
+						if (const char* name = cell->GetName(); name && *name) {
+							return name;
+						}
+					}
+					if (auto* world = linkedDoor->GetWorldspace()) {
+						if (const char* name = world->GetName()) {
+							return name;
+						}
+					}
+				}
+			}
+			return {};
+		}
+	}
+
 	void HUDMarkerManager::ProcessQuestMarker(RE::TESQuest* a_quest, RE::BGSInstancedQuestObjective* a_questObjective,
 											  int a_questAgeIndex, RE::TESObjectREFR* a_marker, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex)
 	{
@@ -22,51 +52,12 @@ namespace CNO
 		if ((IsTheFocusedMarker(a_marker) && angleToPlayerCamera < settings::display::angleToKeepMarkerDetailsShown) ||
 			angleToPlayerCamera < settings::display::angleToShowMarkerDetails)
 		{
-			std::string description;
-
-			if (settings::display::showObjectiveAsTarget)
-			{
-				description = util::GetObjectiveDisplayText(a_questObjective);
-			}
-			else
-			{
-				// A quest marker can reference to a character or a location
-				switch (a_marker->GetFormType())
-				{
-				case RE::FormType::Reference:
-					if (auto teleportDoor = a_marker->As<RE::TESObjectREFR>())
-					{
-						// If it is a teleport door, we can get the door at the other side
-						if (auto teleportLinkedDoor = teleportDoor->extraList.GetTeleportLinkedDoor().get())
-						{
-							// First, try interior cell
-							if (RE::TESObjectCELL* cell = teleportLinkedDoor->GetParentCell())
-							{
-								description = cell->GetName();
-							}
-							// Exterior cell
-							else if (RE::TESWorldSpace* worldSpace = teleportLinkedDoor->GetWorldspace())
-							{
-								description = worldSpace->GetName();
-							}
-						}
-					}
-					break;
-				case RE::FormType::ActorCharacter:
-					if (auto character = a_marker->As<RE::Character>())
-					{
-						description = NND::NPCNameProvider::GetSingleton()->GetName(character);
-					}
-					break;
-				}
-			}
-
-			auto it = std::ranges::find_if(facedMarkers, [&](const Compass::Marker& m) { return m.ref == a_marker; });
-			if (it == facedMarkers.end())
-			{
-				facedMarkers.emplace_back(a_marker, angleToPlayerCamera,
-										  a_markerIndex,
-										  a_markerIcon, description);
+			const auto entry = std::ranges::find_if(facedMarkers, [a_marker](const auto& a_candidate) {
+				return a_candidate.ref.get() == a_marker;
+			});
+			if (entry == facedMarkers.end()) {
+				auto& marker = facedMarkers.emplace_back(a_marker, angleToPlayerCamera, a_markerIndex, "");
+				marker.primaryQuestObjective = a_questObjective;
 			}
 
 			RE::QUEST_DATA::Type questType = a_quest->GetType();
@@ -78,28 +69,16 @@ namespace CNO
 
 			if (questType == RE::QUEST_DATA::Type::kMiscellaneous)
 			{
-				auto [it, inserted] = miscQuestItem.try_emplace(
-					a_marker, a_marker, questType, "$MISCELLANEOUS", isInSameLocation, a_questAgeIndex);
-				questItem = &it->second;
-				if (!inserted) {
-					questItem->isInSameLocation = questItem->isInSameLocation || isInSameLocation;
-					questItem->ageIndex = std::max(questItem->ageIndex, a_questAgeIndex);
-				}
+				questItem = &miscQuestItem.try_emplace(a_marker, questType, false,
+					std::vector<RE::BGSInstancedQuestObjective*>{}, a_questAgeIndex).first->second;
 			}
 			else
 			{
-				RE::BSString questFullName = a_quest->GetFullName();
-				util::ReplaceTagsInQuestText(&questFullName, a_quest, a_quest->currentInstanceID);
-
-				auto& markerQuests = questItems[a_marker];
-				auto [it, inserted] = markerQuests.try_emplace(
-					a_quest, a_marker, questType, questFullName.c_str(), isInSameLocation, a_questAgeIndex);
-				questItem = &it->second;
-				if (!inserted) {
-					questItem->isInSameLocation = questItem->isInSameLocation || isInSameLocation;
-					questItem->ageIndex = std::max(questItem->ageIndex, a_questAgeIndex);
-				}
+				questItem = &questItems[a_marker].try_emplace(a_quest, questType, false,
+					std::vector<RE::BGSInstancedQuestObjective*>{}, a_questAgeIndex).first->second;
 			}
+			questItem->isInSameLocation = questItem->isInSameLocation || isInSameLocation;
+			questItem->ageIndex = std::max(questItem->ageIndex, a_questAgeIndex);
 
 			// The engine may call AddMarker more than once for the same instanced
 			// objective when it has multiple targets. De-duplicate by the instanced
@@ -113,7 +92,7 @@ namespace CNO
 	}
 
 	void HUDMarkerManager::ProcessLocationMarker(RE::ExtraMapMarker* a_mapMarker, RE::TESObjectREFR* a_marker,
-												 std::uint32_t a_markerIcon, std::uint32_t a_markerIndex, RE::HUDMarker::ScaleformData* a_markerData)
+												 std::uint32_t a_markerIndex, RE::HUDMarker::ScaleformData* a_markerData)
 	{
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!a_mapMarker || !a_mapMarker->mapData || !a_marker || !camera) {
@@ -131,12 +110,12 @@ namespace CNO
 			// can still be shown. Unknown-info mode hides only the name.
 			std::string_view locationDescription{};
 			if (isDiscoveredLocation || !settings::display::undiscoveredMeansUnknownInfo) {
-				locationDescription = a_mapMarker->mapData->locationName.GetFullName();
+				if (const auto* name = a_mapMarker->mapData->locationName.GetFullName()) {
+					locationDescription = name;
+				}
 			}
 
-			facedMarkers.emplace_back(a_marker, angleToPlayerCamera,
-								  a_markerIndex,
-								  a_markerIcon, locationDescription);
+			facedMarkers.emplace_back(a_marker, angleToPlayerCamera, a_markerIndex, locationDescription);
 		}
 
 		if (auto* compass = Compass::GetSingleton();
@@ -154,7 +133,7 @@ namespace CNO
 		}
 	}
 
-	void HUDMarkerManager::ProcessEnemyMarker(RE::Character* a_enemy, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex)
+	void HUDMarkerManager::ProcessEnemyMarker(RE::Character* a_enemy, std::uint32_t a_markerIndex)
 	{
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!a_enemy || !camera) {
@@ -166,15 +145,14 @@ namespace CNO
 		if ((IsTheFocusedMarker(a_enemy) && angleToPlayerCamera < settings::display::angleToKeepMarkerDetailsShown) ||
 			angleToPlayerCamera < settings::display::angleToShowMarkerDetails)
 		{
-			std::string enemyName = NND::NPCNameProvider::GetSingleton()->GetName(a_enemy);
+			std::string enemyName = settings::display::showEnemyNameUnderMarker ?
+				NND::NPCNameProvider::GetSingleton()->GetName(a_enemy) : std::string{};
 
-			facedMarkers.emplace_back(a_enemy, angleToPlayerCamera,
-									a_markerIndex,
-									a_markerIcon, enemyName);
+			facedMarkers.emplace_back(a_enemy, angleToPlayerCamera, a_markerIndex, enemyName);
 		}
 	}
 
-	void HUDMarkerManager::ProcessPlayerSetMarker(RE::TESObjectREFR* a_marker, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex)
+	void HUDMarkerManager::ProcessPlayerSetMarker(RE::TESObjectREFR* a_marker, std::uint32_t a_markerIndex)
 	{
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!a_marker || !camera) {
@@ -186,9 +164,7 @@ namespace CNO
 		if ((IsTheFocusedMarker(a_marker) && angleToPlayerCamera < settings::display::angleToKeepMarkerDetailsShown) ||
 			angleToPlayerCamera < settings::display::angleToShowMarkerDetails)
 		{
-			facedMarkers.emplace_back(a_marker, angleToPlayerCamera,
-										a_markerIndex,
-										a_markerIcon, "");
+			facedMarkers.emplace_back(a_marker, angleToPlayerCamera, a_markerIndex, "");
 		}
 	}
 
@@ -198,18 +174,13 @@ namespace CNO
 		timeFocusingMarker = 0.0F;
 
 		facedMarkers.clear();
-		preFocusedMarker.reset();
+		preFocusedMarker = nullptr;
 		focusedMarker.reset();
 		questItems.clear();
 		miscQuestItem.clear();
 		InvalidateRenderedQuestPayload();
 
-		// Drop cached engine pointers as well. SetMarkersExtraInfo resolves the live
-		// singletons at the start of every marker update, so keeping an old-save pointer
-		// across a load boundary provides no benefit.
 		player = nullptr;
-		playerCamera = nullptr;
-		timeManager = nullptr;
 
 		// Diagnostics are intentionally once-per-runtime-lifecycle so a genuine mismatch
 		// remains visible after a save/load or HUD reconstruction without log spam.
@@ -224,64 +195,53 @@ namespace CNO
 		}
 	}
 
-	std::vector<HUDMarkerManager::QuestPayloadEntry> HUDMarkerManager::BuildQuestPayload(const RE::TESObjectREFR* a_marker) const
+	std::vector<QuestListEntry> HUDMarkerManager::BuildQuestPayload(RE::TESObjectREFR* a_marker,
+		const RE::BGSInstancedQuestObjective* a_resolvedObjective, const std::string& a_resolvedText) const
 	{
-		std::vector<QuestPayloadEntry> payload;
-		if (!a_marker) {
-			return payload;
-		}
-
-		auto appendQuestItem = [&](const RE::TESQuest* a_quest, const QuestItem& a_item) {
-			std::uint32_t objectiveOrder = 0;
-			for (const auto* instancedObjective : a_item.objectives) {
-				if (!instancedObjective || !instancedObjective->Objective) {
-					++objectiveOrder;
-					continue;
+		std::vector<QuestListEntry> payload;
+		auto append = [&](const RE::TESQuest* a_quest, const QuestItem& a_item) {
+			auto& entry = payload.emplace_back(QuestListEntry{
+				a_quest ? a_quest->GetFormID() : 0, a_item.type, {},
+				a_quest ? GetSideInQuest(a_item.type) : std::string{},
+				a_item.isInSameLocation, a_item.ageIndex, {}
+			});
+			if (a_quest) {
+				RE::BSString title = a_quest->GetFullName();
+				util::ReplaceTagsInQuestText(&title, a_quest, a_quest->currentInstanceID);
+				if (const char* name = title.c_str()) {
+					entry.name = name;
 				}
+			} else {
+				entry.name = "$MISCELLANEOUS";
+			}
 
-				payload.push_back(QuestPayloadEntry{
-					reinterpret_cast<std::uintptr_t>(a_quest),
-					reinterpret_cast<std::uintptr_t>(instancedObjective->Objective),
-					instancedObjective->instanceID,
-					static_cast<std::uint32_t>(a_item.type),
-					objectiveOrder++,
-					a_item.ageIndex,
-					a_item.isInSameLocation,
-					a_item.name,
-					util::GetObjectiveDisplayText(instancedObjective)
-				});
+			entry.objectives.reserve(a_item.objectives.size());
+			for (const auto* objective : a_item.objectives) {
+				auto text = objective == a_resolvedObjective ? a_resolvedText : util::GetObjectiveDisplayText(objective);
+				if (!text.empty() && std::ranges::find(entry.objectives, text) == entry.objectives.end()) {
+					entry.objectives.push_back(std::move(text));
+				}
 			}
 		};
 
-		if (auto regularIt = questItems.find(const_cast<RE::TESObjectREFR*>(a_marker)); regularIt != questItems.end()) {
-			for (const auto& [quest, questItem] : regularIt->second) {
-				appendQuestItem(quest, questItem);
+		if (auto quests = questItems.find(a_marker); quests != questItems.end()) {
+			payload.reserve(quests->second.size() + 1);
+			for (const auto& [quest, item] : quests->second) {
+				append(quest, item);
 			}
+			std::ranges::sort(payload, {}, &QuestListEntry::quest);
 		}
-
-		if (auto miscIt = miscQuestItem.find(const_cast<RE::TESObjectREFR*>(a_marker)); miscIt != miscQuestItem.end()) {
-			appendQuestItem(nullptr, miscIt->second);
+		if (auto misc = miscQuestItem.find(a_marker); misc != miscQuestItem.end()) {
+			append(nullptr, misc->second);
 		}
-
-		// questItems is an unordered_map. Canonicalize quest-level ordering so the
-		// comparison changes only when the rendered payload really changes. Keep the
-		// objectiveOrder field in the key because objective order inside a quest is
-		// user-visible in the QuestItemList.
-		std::ranges::sort(payload, [](const QuestPayloadEntry& a_lhs, const QuestPayloadEntry& a_rhs) {
-			return std::tie(a_lhs.quest, a_lhs.type, a_lhs.ageIndex, a_lhs.name,
-					a_lhs.isInSameLocation, a_lhs.objectiveOrder, a_lhs.objective, a_lhs.instanceID, a_lhs.objectiveText) <
-				std::tie(a_rhs.quest, a_rhs.type, a_rhs.ageIndex, a_rhs.name,
-					a_rhs.isInSameLocation, a_rhs.objectiveOrder, a_rhs.objective, a_rhs.instanceID, a_rhs.objectiveText);
-		});
-
 		return payload;
 	}
 
 	void HUDMarkerManager::RememberRenderedQuestPayload(
-		RE::TESObjectREFR* a_marker, const std::vector<QuestPayloadEntry>& a_payload)
+		RE::TESObjectREFR* a_marker, std::vector<QuestListEntry> a_payload)
 	{
 		renderedQuestPayloadMarker = a_marker;
-		renderedQuestPayload = a_payload;
+		renderedQuestPayload = std::move(a_payload);
 		renderedQuestPayloadValid = true;
 	}
 
@@ -297,13 +257,13 @@ namespace CNO
 		// These are engine singletons, but refreshing the pointers here avoids
 		// permanently caching null values if CNO is touched unusually early.
 		player = RE::PlayerCharacter::GetSingleton();
-		playerCamera = RE::PlayerCamera::GetSingleton();
-		timeManager = RE::BSTimer::GetSingleton();
+		auto* timeManager = RE::BSTimer::GetSingleton();
 
 		auto* compass = Compass::GetSingleton();
 		auto* questItemList = QuestItemList::GetSingleton();
-		const bool questListReady = questItemList && questItemList->IsReady();
-		if (!compass || !compass->IsReady() || !player || !playerCamera || !timeManager) {
+		const bool questListReady = questItemList && questItemList->IsReady() &&
+			questItemList->HasMember("AddQuest") && questItemList->HasMember("RemoveAllQuests");
+		if (!compass || !compass->IsReady() || !player || !RE::PlayerCamera::GetSingleton() || !timeManager) {
 			// The compass is the core integration point. The quest list is optional in
 			// universal-HUD mode: a skin may move/remove that overlay while still
 			// exposing a perfectly usable compass. Do not disable focused-marker data
@@ -315,7 +275,15 @@ namespace CNO
 			return;
 		}
 
-		bool focusChanged = UpdateFocusedMarker();
+		const auto realDelta = timeManager->realTimeDelta;
+		const float delta = std::isfinite(realDelta) && realDelta > 0.0F ? realDelta : 0.0F;
+		const bool focusChanged = util::UpdateMarkerFocus(std::span<Compass::Marker>(facedMarkers), focusedMarker,
+			preFocusedMarker, timePreFocusingMarker, delta, settings::display::focusingDelayToShow);
+		const auto* primaryObjective = focusedMarker ? std::exchange(focusedMarker->primaryQuestObjective, nullptr) : nullptr;
+		const auto* resolvedObjective = settings::display::showObjectiveAsTarget ? primaryObjective : nullptr;
+		if (primaryObjective) {
+			focusedMarker->description = ResolveQuestMarkerDescription(*focusedMarker, primaryObjective);
+		}
 
 		if (focusChanged)
 		{
@@ -324,38 +292,40 @@ namespace CNO
 		}
 		else if (focusedMarker)
 		{
-			timeFocusingMarker += timeManager->realTimeDelta;
+			timeFocusingMarker += delta;
 		}
 
 		bool isFocusedQuestMarker = false;
 
 		if (focusedMarker)
 		{
-			std::string focusedMarkerDescription = focusedMarker->description;
+			std::string descriptionWithCount;
 
-			const bool hasRegularQuests = questItems.contains(focusedMarker->ref);
-			const bool hasMiscQuest = miscQuestItem.contains(focusedMarker->ref);
-			isFocusedQuestMarker = hasRegularQuests || hasMiscQuest;
+			const auto regular = questItems.find(focusedMarker->ref.get());
+			const auto misc = miscQuestItem.find(focusedMarker->ref.get());
+			isFocusedQuestMarker = regular != questItems.end() || misc != miscQuestItem.end();
 
 			if (settings::display::showObjectiveAsTarget && settings::display::showOtherObjectivesCount && isFocusedQuestMarker)
 			{
 				std::size_t objectivesCount = 0;
-				if (hasRegularQuests) {
-					for (const auto& [quest, questItem] : questItems[focusedMarker->ref]) {
-						(void)quest;
-						objectivesCount += questItem.objectives.size();
+				if (regular != questItems.end()) {
+					for (const auto& entry : regular->second) {
+						objectivesCount += entry.second.objectives.size();
 					}
 				}
-				if (hasMiscQuest) {
-					objectivesCount += miscQuestItem[focusedMarker->ref].objectives.size();
+				if (misc != miscQuestItem.end()) {
+					objectivesCount += misc->second.objectives.size();
 				}
 				if (objectivesCount > 1) {
-					focusedMarkerDescription += " (+" + std::to_string(objectivesCount - 1) + ")";
+					descriptionWithCount = focusedMarker->description + " (+" + std::to_string(objectivesCount - 1) + ")";
 				}
 			}
 
-			compass->SetFocusedMarkerInfo(focusedMarkerDescription, focusedMarker->distanceToPlayer,
-										  focusedMarker->heightDifference, focusedMarker->index);
+			const auto& description = descriptionWithCount.empty() ? focusedMarker->description : descriptionWithCount;
+			const auto playerPosition = util::GetRealPosition(player);
+			const auto markerPosition = util::GetRealPosition(focusedMarker->ref.get());
+			compass->SetFocusedMarkerInfo(description, playerPosition.GetDistance(markerPosition),
+				markerPosition.z - playerPosition.z, focusedMarker->index);
 
 			if (focusChanged)
 			{
@@ -378,94 +348,47 @@ namespace CNO
 			return;
 		}
 
-		bool canQuestItemListBeDisplayed = questListReady && questItemList->CanBeDisplayed(player->GetParentCell(), player->IsInCombat());
-
-		std::vector<QuestPayloadEntry> currentQuestPayload;
-		RE::TESObjectREFR* currentQuestPayloadMarker = focusedMarker ? focusedMarker->ref : nullptr;
-		if (questListReady && canQuestItemListBeDisplayed && focusedMarker) {
-			// Objective text expansion can call back into the game. Do it only while the
-			// quest list can actually render; hidden/unbound states invalidate the cache below.
-			currentQuestPayload = BuildQuestPayload(focusedMarker->ref);
+		RE::TESObjectREFR* currentMarker = nullptr;
+		if (questListReady && isFocusedQuestMarker &&
+			questItemList->CanBeDisplayed(player->GetParentCell(), player->IsInCombat())) {
+			const auto speed = playerState->DoGetMovementSpeed();
+			const auto delay = speed < player->GetWalkSpeed() ? settings::questlist::walkingDelayToShow :
+				speed < player->GetJogSpeed() ? settings::questlist::joggingDelayToShow :
+				settings::questlist::sprintingDelayToShow;
+			if (timeFocusingMarker >= delay) {
+				currentMarker = focusedMarker->ref.get();
+			}
 		}
 
-		const bool questPayloadChanged =
-			!renderedQuestPayloadValid ||
-			renderedQuestPayloadMarker != currentQuestPayloadMarker ||
-			renderedQuestPayload != currentQuestPayload;
+		auto currentPayload = currentMarker ?
+			BuildQuestPayload(currentMarker, resolvedObjective, focusedMarker->description) : std::vector<QuestListEntry>{};
 
-		if (questListReady && (!canQuestItemListBeDisplayed || focusChanged || questPayloadChanged))
-		{
-			questItemList->RemoveAllQuests();
-		}
-
-		if (!questListReady || !canQuestItemListBeDisplayed) {
-			// The Scaleform list is either unavailable or intentionally empty. Do not
-			// remember the current C++ payload as rendered; when the list becomes usable
-			// again the first frame must repopulate it even if focus never changed.
+		if (!questListReady) {
 			InvalidateRenderedQuestPayload();
-		}
-
-		if (canQuestItemListBeDisplayed && isFocusedQuestMarker)
-		{
-			if (focusChanged || questPayloadChanged)
-			{
-				if (questItems.contains(focusedMarker->ref))
-				{
-					std::unordered_map<RE::TESQuest*, QuestItem>& questItemMap = questItems[focusedMarker->ref];
-
-					for (auto& [quest, questItem] : questItemMap)
-					{
-						questItemList->AddQuest(questItem);
-						questItemList->SetQuestSide(GetSideInQuest(questItem.type));
-
-						// If we call a function more than once per frame (like in this for-loop)
-						// we need to update the stage with `GFxMovieView::Advance`, otherwise graphical
-						// glitches occur to the element when showing up
-						if (auto* movieView = questItemList->GetMovieView()) {
-							movieView->Advance(0.0F);
-						}
+		} else if (!renderedQuestPayloadValid || renderedQuestPayloadMarker != currentMarker ||
+			renderedQuestPayload != currentPayload) {
+			bool rendered = questItemList->RemoveAllQuests();
+			if (rendered) {
+				for (const auto& quest : currentPayload) {
+					if (!questItemList->AddQuest(quest)) {
+						rendered = false;
+						break;
 					}
-				}
-				
-				if (miscQuestItem.contains(focusedMarker->ref))
-				{
-					QuestItem& questItem = miscQuestItem[focusedMarker->ref];
-
-					questItemList->AddQuest(questItem);
-
-					// If we call a function more than once per frame (like in this for-loop)
-					// we need to update the stage with `GFxMovieView::Advance`, otherwise graphical
-					// glitches occur to the element when showing up
-					if (auto* movieView = questItemList->GetMovieView()) {
-						movieView->Advance(0.0F);
-					}
+					if (!quest.side.empty()) { questItemList->SetQuestSide(quest.side); }
+					// Initialize each clip before the next ActionScript call attaches a quest.
+					if (auto* movie = questItemList->GetMovieView()) { movie->Advance(0.0F); }
 				}
 			}
-
-			if (focusChanged || questPayloadChanged) {
-				RememberRenderedQuestPayload(currentQuestPayloadMarker, currentQuestPayload);
-			}
-
-			questItemList->SetHiddenByForce(false);
-
-			float playerSpeed = playerState->DoGetMovementSpeed();
-
-			float delayToShow = (playerSpeed < player->GetWalkSpeed()) ? settings::questlist::walkingDelayToShow :
-								(playerSpeed < player->GetJogSpeed())  ? settings::questlist::joggingDelayToShow :
-																		 settings::questlist::sprintingDelayToShow;
-
-			if (timeFocusingMarker > delayToShow)
-			{
-				questItemList->ShowAllQuests();
-				questItemList->Update();
+			if (rendered) {
+				RememberRenderedQuestPayload(currentMarker, std::move(currentPayload));
+			} else {
+				InvalidateRenderedQuestPayload();
 			}
 		}
-		else if (canQuestItemListBeDisplayed && (focusChanged || questPayloadChanged))
-		{
-			// Same focused reference can stop being a quest marker after Journal tracking
-			// changes. RemoveAllQuests above already cleared the stale Scaleform entries;
-			// remember the now-empty payload so we do not repeat that clear every frame.
-			RememberRenderedQuestPayload(currentQuestPayloadMarker, currentQuestPayload);
+
+		if (currentMarker && renderedQuestPayloadValid) {
+			questItemList->ShowAllQuests();
+			questItemList->Update();
 		}
 
 		facedMarkers.clear();
@@ -531,89 +454,6 @@ namespace CNO
 				"Marker-index diagnostic: focused Scaleform clip does not match CompassMarkerList[{}] at '{}'",
 				focusedMarker->index, a_compass->GetActivePath());
 		}
-	}
-
-	std::unique_ptr<Compass::Marker> HUDMarkerManager::GetMostCenteredMarker() const
-	{
-		std::unique_ptr<Compass::Marker> mostCenteredMarker = nullptr;
-
-		float closestAngleToPlayerCamera = (std::numeric_limits<float>::max)();
-
-		int mostCenteredMarkerIndex = -1;
-
-		for (int i = 0; i < facedMarkers.size(); i++)
-		{
-			const Compass::Marker& facedMarker = facedMarkers[i];
-
-			if (facedMarker.angleToPlayerCamera < closestAngleToPlayerCamera)
-			{
-				mostCenteredMarkerIndex = i;
-				closestAngleToPlayerCamera = facedMarker.angleToPlayerCamera;
-			}
-		}
-
-		if (mostCenteredMarkerIndex >= 0)
-		{
-			mostCenteredMarker = std::make_unique<Compass::Marker>(facedMarkers[mostCenteredMarkerIndex]);
-		}
-
-		return mostCenteredMarker;
-	}
-
-	bool HUDMarkerManager::UpdateFocusedMarker()
-	{
-		std::unique_ptr<Compass::Marker> mostCenteredMarker = GetMostCenteredMarker();
-
-		static auto IsMarkerDifferent = [](const std::unique_ptr<Compass::Marker>& a_lhs, const std::unique_ptr<Compass::Marker>& a_rhs) -> bool
-		{
-			if (a_lhs && a_rhs)
-			{
-				return a_lhs->ref != a_rhs->ref;
-			}
-			else if (!a_lhs && !a_rhs)
-			{
-				return false;
-			}
-
-			return true;
-		};
-
-		if (IsMarkerDifferent(mostCenteredMarker, preFocusedMarker))
-		{
-			timePreFocusingMarker = 0.0F;
-		}
-
-		if (preFocusedMarker || mostCenteredMarker)
-		{
-			preFocusedMarker = std::move(mostCenteredMarker);
-		}
-
-		if (IsMarkerDifferent(preFocusedMarker, focusedMarker))
-		{
-			if (preFocusedMarker)
-			{
-				if (timePreFocusingMarker > settings::display::focusingDelayToShow)
-				{	
-					focusedMarker = std::move(preFocusedMarker);
-					return true;
-				}
-				else
-				{
-					timePreFocusingMarker += timeManager->realTimeDelta;
-				}
-			}
-			else
-			{
-				focusedMarker = nullptr;
-				return true;
-			}
-		}
-		else if (preFocusedMarker && focusedMarker)
-		{
-			focusedMarker = std::move(preFocusedMarker);
-		}
-
-		return false;
 	}
 
 	float HUDMarkerManager::GetAngleBetween(const RE::PlayerCamera* a_playerCamera,

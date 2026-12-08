@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Markerentfernungen in metrischen Einheiten anzeigen.
 $CNO_UseMetric_Title	Metrische Einheiten verwenden
 $CNO_WalkingDelay_Desc	Verzögerung, bevor die Questliste beim Gehen angezeigt wird.
 $CNO_WalkingDelay_Title	Verzögerung beim Gehen
+$CNO_SMF_PageMarkers	Markierungen
+$CNO_SMF_PageDiagnostics	Diagnose
+$CNO_SMF_LogLevel	Protokollstufe
+$CNO_SMF_Trace	Ablaufverfolgung
+$CNO_SMF_Debug	Debug
+$CNO_SMF_Info	Information
+$CNO_SMF_Warning	Warnung
+$CNO_SMF_Error	Fehler
+$CNO_SMF_Critical	Kritisch
+$CNO_SMF_Off	Aus
+$CNO_SMF_Save	Speichern
+$CNO_SMF_Defaults	Standardwerte
+$CNO_SMF_Reload	Neu laden
+$CNO_SMF_Unsaved	Ungespeicherte Änderungen
+$CNO_SMF_Saved	Gespeichert
+$CNO_SMF_Reloaded	Einstellungen neu geladen
+$CNO_SMF_SaveFailed	Speichern fehlgeschlagen
+$CNO_SMF_TaskUnavailable	SKSE-Aufgabenschnittstelle nicht verfügbar

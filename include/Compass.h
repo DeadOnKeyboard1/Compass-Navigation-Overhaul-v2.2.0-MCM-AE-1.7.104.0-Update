@@ -14,23 +14,16 @@ namespace CNO
 		struct Marker
 		{
 			Marker(RE::TESObjectREFR* a_markerRef, float a_angleToPlayerCamera,
-				   std::uint32_t a_index, std::uint32_t a_icon, const std::string_view& a_description) :
+				   std::uint32_t a_index, std::string_view a_description) :
 				ref{ a_markerRef }, angleToPlayerCamera{ a_angleToPlayerCamera },
-				index{ a_index }, icon{ a_icon }, description{ a_description }
-			{
-				if (auto* player = RE::PlayerCharacter::GetSingleton(); player && ref) {
-					distanceToPlayer = util::GetDistanceBetween(player, ref);
-					heightDifference = util::GetHeightDifferenceBetween(player, ref);
-				}
-			}
+				index{ a_index }, description{ a_description }
+			{}
 
-			RE::TESObjectREFR* ref;
+			RE::NiPointer<RE::TESObjectREFR> ref;
 			float angleToPlayerCamera;
-			float distanceToPlayer = 0.0F;
-			float heightDifference = 0.0F;
 			std::uint32_t index;
-			std::uint32_t icon;
 			std::string description;
+			const RE::BGSInstancedQuestObjective* primaryQuestObjective = nullptr;
 		};
 
 		static constexpr inline std::string_view path = "_level0.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass";
@@ -76,14 +69,8 @@ namespace CNO
 
 		[[nodiscard]] const std::string& GetActivePath() const noexcept { return activePath; }
 
-		void SetupMod(const GFxDisplayObject& a_replaceCompass)
+		void SetupMod()
 		{
-			if (!a_replaceCompass.IsUsable()) {
-				return;
-			}
-
-			*static_cast<GFxDisplayObject*>(this) = a_replaceCompass;
-
 			if (!SupportsCNOFunctions()) {
 				logger::warn("Active compass at '{}' does not expose the CNO ActionScript API; preserving the HUD design and enabling layout-only compatibility",
 					activePath.empty() ? "<runtime-discovered>" : activePath);
@@ -118,26 +105,27 @@ namespace CNO
 			if (HasMember("SetMarkers")) { Invoke("SetMarkers"); }
 		}
 
-		void SetFocusedMarkerInfo(const std::string_view& a_targetText, float a_distance,
+		void SetFocusedMarkerInfo(const std::string& a_targetText, float a_distance,
 								  float a_heightDifference, std::uint32_t a_markerIndex)
 		{
+			if (!HasMember("SetFocusedMarkerInfo")) { return; }
 			// SetMarkers recreates clips; compatible SWFs may cache the focused clip.
-			RE::GFxValue marker, clip;
 			auto focused = GetMember("FocusedMarkerInstance");
-			auto movie = GetMovieView();
-			auto hud = HUDDiscovery::FindHUDRoot(movie, this);
-			RE::GFxValue markers;
-			if (hud && focused.IsObject() && focused.HasMember("Movie") &&
-				static_cast<RE::GFxValue&>(*hud).GetMember("CompassMarkerList", &markers) && markers.IsArray() &&
-				a_markerIndex < markers.GetArraySize() && markers.GetElement(a_markerIndex, &marker) &&
-				marker.IsObject() && marker.GetMember("movie", &clip))
-			{
-				focused.SetMember("Movie", clip);
+			if (focused.IsObject() && focused.HasMember("Movie")) {
+				RE::GFxValue markers, marker, clip;
+				const auto hudMenu = GetMember("HUDMenu");
+				if (!(hudMenu.IsObject() && hudMenu.GetMember("CompassMarkerList", &markers) && markers.IsArray())) {
+					if (auto hud = HUDDiscovery::FindHUDRoot(GetMovieView(), this)) {
+						static_cast<const RE::GFxValue&>(*hud).GetMember("CompassMarkerList", &markers);
+					}
+				}
+				if (markers.IsArray() && a_markerIndex < markers.GetArraySize() &&
+					markers.GetElement(a_markerIndex, &marker) && marker.IsObject() &&
+					marker.GetMember("movie", &clip)) {
+					focused.SetMember("Movie", clip);
+				}
 			}
-			if (HasMember("SetFocusedMarkerInfo")) {
-				const std::string targetText{ a_targetText };
-				Invoke("SetFocusedMarkerInfo", targetText.c_str(), a_distance, a_heightDifference, a_markerIndex);
-			}
+			Invoke("SetFocusedMarkerInfo", a_targetText.c_str(), a_distance, a_heightDifference, a_markerIndex);
 		}
 
 		void FocusMarker(std::uint32_t a_markerIndex)
@@ -197,7 +185,7 @@ namespace CNO
 				// Store the unmodified holder transform on the ActionScript object itself.
 				// Fast travel can replace only the Compass child while preserving this holder.
 				// Reading the current holder transform again in that case would capture CNO's
-				// already-applied offset/scale and apply the MCM values a second time.
+				// already-applied offset/scale and apply those values a second time.
 				constexpr std::string_view kBaseX = "__CNO_BaseX";
 				constexpr std::string_view kBaseY = "__CNO_BaseY";
 				constexpr std::string_view kBaseScaleX = "__CNO_BaseScaleX";
@@ -271,13 +259,13 @@ namespace CNO
 				}
 
 				// Always write the calculated values. This is required to restore the captured
-				// native UI layout after the user resets the MCM values to 0/0/100.
+				// native UI layout after the user resets the values to 0/0/100.
 				holder.SetMember("_x", newX);
 				holder.SetMember("_y", newY);
 				holder.SetMember("_xscale", newScaleX);
 				holder.SetMember("_yscale", newScaleY);
 
-				logger::info("Compass UpdateLayout: holder pos({:.1f},{:.1f}) scale=({:.1f}%, {:.1f}%) [base=({:.1f},{:.1f}), baseScale=({:.1f}%, {:.1f}%), mult={:.1f}%]",
+				logger::debug("Compass UpdateLayout: holder pos({:.1f},{:.1f}) scale=({:.1f}%, {:.1f}%) [base=({:.1f},{:.1f}), baseScale=({:.1f}%, {:.1f}%), mult={:.1f}%]",
 					newX, newY, newScaleX, newScaleY, baseHolderX, baseHolderY, baseHolderScaleX, baseHolderScaleY, settings::compass::scale);
 			}
 			else

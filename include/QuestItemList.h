@@ -5,24 +5,26 @@
 #include "HUDDiscovery.h"
 
 #include "Settings.h"
-#include "utils/QuestText.h"
 
 struct QuestItem
 {
-	QuestItem() = default;
-
-	QuestItem(RE::TESObjectREFR* a_markerRef, RE::QUEST_DATA::Type a_questType, const std::string& a_questName,
-			  bool a_isInSameLocation, int a_questAgeIndex)
-	: markerRef{ a_markerRef }, type{ a_questType }, name{ a_questName }, isInSameLocation{ a_isInSameLocation },
-	  ageIndex{ a_questAgeIndex }
-	{}
-
-	RE::TESObjectREFR* markerRef;
-	RE::QUEST_DATA::Type type;
-	std::string name;
-	bool isInSameLocation;
+	RE::QUEST_DATA::Type type{};
+	bool isInSameLocation = false;
 	std::vector<RE::BGSInstancedQuestObjective*> objectives;
-	int ageIndex;
+	int ageIndex = 0;
+};
+
+struct QuestListEntry
+{
+	RE::FormID quest = 0;
+	RE::QUEST_DATA::Type type{};
+	std::string name;
+	std::string side;
+	bool isInSameLocation = false;
+	int ageIndex = 0;
+	std::vector<std::string> objectives;
+
+	bool operator==(const QuestListEntry&) const = default;
 };
 
 class QuestItemList : public IUI::GFxDisplayObject
@@ -30,16 +32,15 @@ class QuestItemList : public IUI::GFxDisplayObject
 public:
 	static constexpr inline std::string_view path = "_level0.HUDMovieBaseInstance.QuestItemList";
 
-	static void InitSingleton(const GFxDisplayObject& a_questItemList, std::string_view a_path = {}, bool a_initialize = true)
+	static void InitSingleton(const GFxDisplayObject& a_questItemList, std::string_view a_path = {})
 	{
 		if (!singleton) {
-			static QuestItemList singletonInstance{ a_questItemList, a_initialize };
+			static QuestItemList singletonInstance{ a_questItemList };
 			singleton = &singletonInstance;
 			if (!a_path.empty()) { singleton->activePath = a_path; }
 		} else {
 			*static_cast<GFxDisplayObject*>(singleton) = a_questItemList;
-			singleton->hiddenByForce = false;
-			if (a_initialize) { singleton->InitializeInstance(); }
+			singleton->InitializeInstance();
 			if (!a_path.empty()) { singleton->activePath = a_path; }
 		}
 	}
@@ -50,7 +51,6 @@ public:
 	{
 		if (singleton) {
 			singleton->Invalidate();
-			singleton->hiddenByForce = false;
 		}
 	}
 
@@ -75,10 +75,6 @@ public:
 		return false;
 	}
 
-	void SetHiddenByForce(bool a_hiddenByForce) { hiddenByForce = a_hiddenByForce; }
-
-	bool IsHiddenByForce() const { return hiddenByForce; }
-
 	void AddToHudElements()
 	{
 		if (HasMember("AddToHudElements")) {
@@ -101,36 +97,25 @@ public:
 		}
 	}
 
-	void AddQuest(const QuestItem& a_questItem)
+	bool AddQuest(const QuestListEntry& a_quest)
 	{
 		auto* movieView = GetMovieView();
-		if (!IsReady() || !movieView) {
-			return;
+		if (!IsReady() || !HasMember("AddQuest") || !movieView) {
+			return false;
 		}
 
-		GFxArray gfxQuestObjectives{ movieView };
-		if (!gfxQuestObjectives.IsUsable()) {
-			return;
+		GFxArray objectives{ movieView };
+		if (!objectives.IsUsable()) {
+			return false;
 		}
-		std::vector<std::string> addedTexts;
-
-		for (const RE::BGSInstancedQuestObjective* questObjective : a_questItem.objectives)
-		{
-			if (questObjective)
-			{
-				std::string text = util::GetObjectiveDisplayText(questObjective);
-				if (!text.empty() && std::ranges::find(addedTexts, text) == addedTexts.end())
-				{
-					addedTexts.push_back(text);
-					gfxQuestObjectives.PushBack(text.c_str());
-				}
+		for (const auto& text : a_quest.objectives) {
+			if (!objectives.PushBack(text.c_str())) {
+				return false;
 			}
 		}
 
-		if (HasMember("AddQuest")) {
-			Invoke("AddQuest", a_questItem.type, a_questItem.name.c_str(), a_questItem.isInSameLocation,
-				gfxQuestObjectives, a_questItem.ageIndex);
-		}
+		return Invoke("AddQuest", static_cast<RE::GFxValue*>(nullptr), a_quest.type,
+			a_quest.name.c_str(), a_quest.isInSameLocation, objectives, a_quest.ageIndex);
 	}
 
 	void SetQuestSide(const std::string& a_sideName)
@@ -158,9 +143,9 @@ public:
 		if (HasMember("ShowAllQuests")) { Invoke("ShowAllQuests"); }
 	}
 
-	void RemoveAllQuests()
+	bool RemoveAllQuests()
 	{
-		if (HasMember("RemoveAllQuests")) { Invoke("RemoveAllQuests"); }
+		return HasMember("RemoveAllQuests") && Invoke("RemoveAllQuests", static_cast<RE::GFxValue*>(nullptr));
 	}
 
 	void UpdateLayout()
@@ -228,7 +213,7 @@ public:
 		SetMember("_xscale", settings::questlist::scale);
 		SetMember("_yscale", settings::questlist::scale);
 
-		logger::info("QuestItemList UpdateLayout: Stage({:.0f}x{:.0f}) pos({:.3f},{:.3f}) -> global({:.1f},{:.1f}) local({:.1f},{:.1f}) scale={:.1f}%",
+		logger::debug("QuestItemList UpdateLayout: Stage({:.0f}x{:.0f}) pos({:.3f},{:.3f}) -> global({:.1f},{:.1f}) local({:.1f},{:.1f}) scale={:.1f}%",
 			stageW, stageH, settings::questlist::positionX, settings::questlist::positionY,
 			posX0, posY0, localX, localY, settings::questlist::scale);
 
@@ -237,10 +222,10 @@ public:
 
 private:
 
-	QuestItemList(const GFxDisplayObject& a_questItemList, bool a_initialize) :
+	explicit QuestItemList(const GFxDisplayObject& a_questItemList) :
 		GFxDisplayObject{ a_questItemList }
 	{
-		if (a_initialize) { InitializeInstance(); }
+		InitializeInstance();
 	}
 
 	void InitializeInstance()
@@ -258,5 +243,4 @@ private:
 	static inline QuestItemList* singleton = nullptr;
 	std::string activePath{ path };
 
-	bool hiddenByForce = false;
 };

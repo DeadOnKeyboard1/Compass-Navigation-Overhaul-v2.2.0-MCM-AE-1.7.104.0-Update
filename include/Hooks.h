@@ -279,6 +279,10 @@ namespace hooks
 			}
 
 			static inline const SKSE::PluginInfo* pluginInfo = nullptr;
+			static void BindCompassMovie(RE::GFxMovieView* a_owner, RE::GFxMovieDef* a_definition);
+
+		private:
+			static inline RE::GFxMovieView* compassMovieView = nullptr;
 			static inline RE::GFxMovieDef* compassMovieDef = nullptr;
 		};
 	}

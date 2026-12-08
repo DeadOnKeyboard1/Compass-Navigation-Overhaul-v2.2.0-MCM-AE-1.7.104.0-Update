@@ -1,3 +1,60 @@
+## 2.3.9
+
+- Give SKSE Menu Framework tooltips an explicit, font-scaled wrap width so long descriptions open as readable paragraphs.
+
+## 2.3.8
+
+- Apply a zero focus delay immediately and ignore invalid frame times and marker angles when selecting focus.
+- Apply quest-list delays to the visible list as they change. Wait until the list is eligible before generating quest titles and objective text.
+- Calculate distance and height for the focused marker only and reuse its resolved quest objective in the visible quest list.
+- Keep candidate references alive through the HUD update and retain the handle to a linked door while resolving its destination name.
+- Continue matching quest targets when a candidate resolves to a different marker. Read the legacy target slot only if the direct target does not match.
+- Avoid duplicate map-marker lookups and validate the location-radius setting before reading it.
+
+## 2.3.7
+
+- Bind the compass and quest list after InfinityUI finishes patching the HUD. Preserve live settings and skip redundant INI reads during HUD initialization.
+- Scope the CoMAP compatibility movie definition to its HUD instance and discard it if the final compass differs.
+- Reuse the active compass's marker list when updating focused markers. Bound and deduplicate the HUD discovery queue for custom HUD layouts.
+- Support inline INI comments and whitespace around section names. Ignore values in malformed sections.
+
+## 2.3.6
+
+- Refresh a focused marker's slot every frame during the focus delay and clear the focus when the previous marker disappears.
+- Resolve quest objectives once per displayed payload and reuse those strings for the Scaleform list. Retry when the list cannot be updated.
+- Use the destination worldspace when an exterior teleport destination lacks an interior name.
+- Avoid finding the Scaleform HUD root when a compass skin lacks the focused-marker API. Keep per-slider layout diagnostics at debug level.
+- Recognize HUD movies irrespective of filename case and permit the live HUD identity fallback when the movie has no URL.
+- Clamp typed slider input to the control range before applying the live preview.
+
+## 2.3.5
+
+- Made SKSE Menu Framework the sole settings interface and removed the Journal listener for legacy settings.
+- Load defaults and existing user preferences from the two SKSE INI files.
+- Archive the old MCM edition and its build inputs outside the active packaging path.
+
+## 2.3.4
+
+- Preview all SKSE Menu Framework settings on the game thread. Rapid edits share one pending task, and a HUD rebuild preserves the live preview.
+- Save writes the current settings atomically. Reload discards the preview. Failed saves preserve the current values and allow a retry.
+- Refresh only the affected Compass or Quest List layout during slider edits.
+- Localize all framework pages, buttons, status messages and log levels. Detect the Skyrim language after data loading, with English fallback.
+
+## 2.3.3
+
+- Routed the legacy build launcher to the current SKSE Menu Framework package. The ZIP contains no MCM registration ESP.
+- Made package generation repeatable and validated the ZIP before replacing the previous output.
+- Skip INI parsing and HUD layout work on Journal close when INI metadata is unchanged. Apply and reload still refresh settings directly.
+- Read existing legacy MCM settings in place to avoid duplicating base INI values into higher-priority overrides.
+- Reuse the selected marker for focus updates, keep engine marker references alive during callbacks, and clear the quest list once when visibility filters hide it.
+
+## v5.1.7 - Child worldspace compass filter
+
+- Fixed remote location markers leaking onto the Tamriel compass when `bShowInteriorMarkers=true` (reported with Dayspring Canyon / Fort Dawnguard and Forgotten Vale).
+- Child worldspaces are now treated as the player's parent world only when they explicitly reuse the parent's map data (`ParentUseFlag::kUseMapData`).
+- This keeps integrated city-style child worldspaces working while rejecting standalone worldspaces that may be parented to Tamriel by map mods but still use their own map data.
+- No hook offsets, quest tracking, enemy markers, SWFs, MCM IDs/defaults, ESP data, or compass layout behavior changed.
+
 ## v5.1.6 - Quest target context audit
 
 - Corrected the 1.7.104 quest-hook context handling: the RBX context may be either a direct `TESQuestTarget*` or the original CNO slot/wrapper whose first qword stores that pointer. Both forms are now supported, with the direct form preferred.
@@ -137,3 +194,12 @@
 - If `Data/MCM/Settings/CompassNavigationOverhaul.ini` does not exist, the legacy `Data/SKSE/Plugins/CompassNavigationOverhaul.ini` is copied there once before settings are loaded.
 - Existing MCM user settings are never overwritten by the migration.
 - Fixes upgrades unexpectedly returning the Compass to the 100% default scale.
+
+## v5.1.8 - Location compass radius restoration
+
+- Restored original CNO-style distance gating before location-marker `AddMarker()` calls.
+- Uses live `fHUDCompassLocationMaxDist` so load-order GMST overrides are respected without relying primarily on a private HUD manager layout field.
+- Falls back to `sqRadiusToAddLocation` only if the live GMST cannot be resolved.
+- Fixes very distant map markers such as Forgotten Vale / Fort Dawnguard appearing on the compass around Whiterun/Tamriel.
+- Retains the v5.1.7 child-worldspace `kUseMapData` filter.
+- Quest, enemy and player-set marker logic is unchanged.

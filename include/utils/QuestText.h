@@ -4,7 +4,7 @@ namespace util
 {
     inline std::string GetObjectiveDisplayText(const RE::BGSInstancedQuestObjective* a_objective)
     {
-        if (!a_objective) {
+        if (!a_objective || !a_objective->Objective) {
             return {};
         }
 

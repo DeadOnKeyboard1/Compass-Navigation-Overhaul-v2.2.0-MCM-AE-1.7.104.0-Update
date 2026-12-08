@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "SettingsSnapshot.h"
 
 #include <filesystem>
 #include "utils/Logger.h"
@@ -9,32 +10,34 @@ namespace settings
 	static std::string s_iniFileName = "CompassNavigationOverhaul.ini";
 
 
-	static std::filesystem::path ResolvePath(const std::string& relPath)
+	static constexpr auto userIni = "Data/SKSE/Plugins/CompassNavigationOverhaul.user.ini";
+	static bool s_previewActive = false;
+
+	static std::string_view TrimIni(std::string_view a_text)
 	{
-		std::error_code ec;
-		std::filesystem::path p1(relPath);
-		if (std::filesystem::exists(p1, ec)) return p1;
-
-		std::filesystem::path p2 = std::filesystem::current_path(ec) / relPath;
-		if (std::filesystem::exists(p2, ec)) return p2;
-
-		return p1;
+		constexpr std::string_view whitespace = " \t\r";
+		const auto first = a_text.find_first_not_of(whitespace);
+		if (first == std::string_view::npos) {
+			return {};
+		}
+		return a_text.substr(first, a_text.find_last_not_of(whitespace) - first + 1);
 	}
 
 	static void ParseIniDirect(const std::filesystem::path& a_path)
 	{
-		std::error_code ec;
-		if (!std::filesystem::exists(a_path, ec)) {
-			return;
-		}
-
-		std::ifstream file(a_path, std::ios::binary);
+		std::ifstream file(a_path, std::ios::binary | std::ios::ate);
 		if (!file.is_open()) {
 			return;
 		}
 
-		std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-		file.close();
+		const auto size = file.tellg();
+		if (size < 0 || size > 1024 * 1024) {
+			logger::warn("Ignoring oversized or unreadable settings file");
+			return;
+		}
+		std::string content(static_cast<std::size_t>(size), '\0');
+		file.seekg(0);
+		if (!file.read(content.data(), static_cast<std::streamsize>(content.size()))) { return; }
 
 		std::string_view sv = content;
 		if (sv.size() >= 3 &&
@@ -45,36 +48,29 @@ namespace settings
 		}
 
 		std::string currentSection;
-		std::istringstream stream((std::string(sv)));
-		std::string line;
+		while (!sv.empty()) {
+			const auto newline = sv.find('\n');
+			auto line = sv.substr(0, newline);
+			sv.remove_prefix(newline == std::string_view::npos ? sv.size() : newline + 1);
+			line = TrimIni(line.substr(0, line.find_first_of(";#")));
+			if (line.empty()) {
+				continue;
+			}
 
-		while (std::getline(stream, line)) {
-			while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-			size_t start = 0;
-			while (start < line.size() && (line[start] == ' ' || line[start] == '\t')) start++;
-			if (start >= line.size()) continue;
-			line = line.substr(start);
-
-			if (line.empty() || line[0] == ';' || line[0] == '#') continue;
-
-			if (line.front() == '[' && line.back() == ']') {
-				currentSection = line.substr(1, line.size() - 2);
+			if (line.front() == '[') {
+				currentSection = line.back() == ']' ? TrimIni(line.substr(1, line.size() - 2)) : std::string_view{};
 				for (auto& c : currentSection) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 				continue;
 			}
 
-			size_t eqPos = line.find('=');
-			if (eqPos == std::string::npos) continue;
+			const auto eqPos = line.find('=');
+			if (eqPos == std::string_view::npos || currentSection.empty()) {
+				continue;
+			}
 
-			std::string key = line.substr(0, eqPos);
-			std::string val = line.substr(eqPos + 1);
-
-			while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
-			size_t valStart = 0;
-			while (valStart < val.size() && (val[valStart] == ' ' || val[valStart] == '\t')) valStart++;
-			val = val.substr(valStart);
-
-			std::string lowerKey = key;
+			const auto key = TrimIni(line.substr(0, eqPos));
+			const std::string val(TrimIni(line.substr(eqPos + 1)));
+			std::string lowerKey(key);
 			for (auto& c : lowerKey) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
 			auto parseBool = [](const std::string& v) -> std::optional<bool> {
@@ -85,14 +81,13 @@ namespace settings
 				return std::nullopt;
 			};
 			auto parseFloat = [](const std::string& v) -> std::optional<float> {
-				try {
-					size_t parsed = 0;
-					const float value = std::stof(v, &parsed);
-					if (parsed != v.size() || !std::isfinite(value)) return std::nullopt;
-					return value;
-				} catch (...) {
+				std::istringstream number(v);
+				number.imbue(std::locale::classic());
+				float value = 0.0F;
+				if (!(number >> std::noskipws >> value) || number.peek() != std::char_traits<char>::eof() || !std::isfinite(value)) {
 					return std::nullopt;
 				}
+				return value;
 			};
 			auto parseUInt = [](const std::string& v) -> std::optional<std::uint32_t> {
 				if (v.empty() || v.front() == '-') return std::nullopt;
@@ -152,7 +147,8 @@ namespace settings
 				if (lowerKey == "uloglevel") {
 					std::uint32_t rawLevel = static_cast<std::uint32_t>(debug::logLevel);
 					assignUInt(rawLevel);
-					debug::logLevel = static_cast<logger::level>(rawLevel);
+					debug::logLevel = rawLevel <= static_cast<std::uint32_t>(logger::level::off) ?
+						static_cast<logger::level>(rawLevel) : logger::level::info;
 				}
 			}
 
@@ -161,63 +157,10 @@ namespace settings
 		logger::info("Read INI settings from {}", a_path.string());
 	}
 
-	static void MigrateLegacySettingsIfNeeded(const std::filesystem::path& a_legacyIni,
-		const std::filesystem::path& a_userSettingsIni)
+	static void NormalizeSettings()
 	{
-		std::error_code ec;
-		if (std::filesystem::exists(a_userSettingsIni, ec)) {
-			return;
-		}
-
-		ec.clear();
-		if (!std::filesystem::exists(a_legacyIni, ec)) {
-			return;
-		}
-
-		ec.clear();
-		auto parent = a_userSettingsIni.parent_path();
-		if (!parent.empty()) {
-			std::filesystem::create_directories(parent, ec);
-			if (ec) {
-				logger::warn("Could not create MCM settings directory for legacy migration: {}", ec.message());
-				return;
-			}
-		}
-
-		ec.clear();
-		if (std::filesystem::copy_file(a_legacyIni, a_userSettingsIni,
-			std::filesystem::copy_options::none, ec)) {
-			logger::info("Migrated legacy CNO settings from {} to {}",
-				a_legacyIni.string(), a_userSettingsIni.string());
-		} else if (ec) {
-			logger::warn("Could not migrate legacy CNO settings to MCM user settings: {}", ec.message());
-		}
-	}
-
-	void Reload()
-	{
-		std::filesystem::path pluginIniPath = ResolvePath("Data/SKSE/Plugins/" + s_iniFileName);
-		std::filesystem::path mcmConfigIniPath = ResolvePath("Data/MCM/Config/CompassNavigationOverhaul/settings.ini");
-		std::filesystem::path mcmSettingsIniPath = ResolvePath("Data/MCM/Settings/CompassNavigationOverhaul.ini");
-
-		// Upgrade compatibility: original/older CNO releases stored user preferences in
-		// Data/SKSE/Plugins/CompassNavigationOverhaul.ini. MCM Helper stores per-user
-		// overrides in Data/MCM/Settings. Seed that file once when it does not exist so
-		// a Vortex/Nexus update keeps the previous layout instead of falling back to 100%.
-		MigrateLegacySettingsIfNeeded(pluginIniPath, mcmSettingsIniPath);
-
-		// Parse in increasing priority:
-		//   1) shipped MCM defaults
-		//   2) legacy/original CNO INI (upgrade compatibility)
-		//   3) MCM Helper per-user settings (authoritative)
-		// This preserves old installations while keeping explicit MCM changes highest.
-		ParseIniDirect(mcmConfigIniPath);
-		ParseIniDirect(pluginIniPath);
-		ParseIniDirect(mcmSettingsIniPath);
-
 		// Sanitize values that are consumed directly by Scaleform/math code.
-		// std::stof accepts textual NaN/Inf values; never forward those into UI transforms
-		// or angle calculations. Restore the corresponding shipped default instead.
+		// Never forward non-finite values into UI transforms or angle calculations.
 		auto finiteOr = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
 		questlist::positionX = finiteOr(questlist::positionX, 0.008F);
 		questlist::positionY = finiteOr(questlist::positionY, 0.125F);
@@ -248,15 +191,112 @@ namespace settings
 			debug::logLevel = logger::level::info;
 		}
 		logger::set_level(debug::logLevel, debug::logLevel);
+	}
+
+	static void ApplySnapshot(const Snapshot& a_values)
+	{
+#define CNO_FLOAT(ns, name, section, key, title, minimum, maximum, fallback) ns::name = a_values.ns##_##name;
+#define CNO_BOOL(ns, name, section, key, title, fallback) ns::name = a_values.ns##_##name;
+#include "SettingsEntries.def"
+#undef CNO_FLOAT
+#undef CNO_BOOL
+		debug::logLevel = static_cast<logger::level>(std::clamp(a_values.logLevel, 0, 6));
+		NormalizeSettings();
+	}
+
+	void SetPreview(const Snapshot& a_values)
+	{
+		ApplySnapshot(a_values);
+		s_previewActive = true;
+	}
+
+	void ClearPreview()
+	{
+		s_previewActive = false;
+	}
+
+	static void ApplySettingsFiles()
+	{
+#define CNO_FLOAT(ns, name, section, key, title, minimum, maximum, fallback) ns::name = fallback;
+#define CNO_BOOL(ns, name, section, key, title, fallback) ns::name = fallback;
+#include "SettingsEntries.def"
+#undef CNO_FLOAT
+#undef CNO_BOOL
+		debug::logLevel = logger::level::info;
+		ParseIniDirect("Data/SKSE/Plugins/" + s_iniFileName);
+		ParseIniDirect(userIni);
+		NormalizeSettings();
 
 		logger::info("Settings active: QuestList(X={:.3f}, Y={:.3f}, Scale={:.1f}%, MaxH={:.2f}), Compass(OffX={:.1f}, OffY={:.1f}, Scale={:.1f}%)",
 			questlist::positionX, questlist::positionY, questlist::scale, questlist::maxHeight,
 			compass::offsetX, compass::offsetY, compass::scale);
 	}
 
+	void Reload()
+	{
+		// A HUD rebuild must keep unsaved menu changes active.
+		if (s_previewActive) { return; }
+		ApplySettingsFiles();
+	}
+
 	void Init(const std::string& a_iniFileName)
 	{
 		s_iniFileName = a_iniFileName;
 		Reload();
+	}
+
+	Snapshot CaptureSnapshot()
+	{
+		Snapshot values;
+#define CNO_FLOAT(ns, name, section, key, title, minimum, maximum, fallback) values.ns##_##name = ns::name;
+#define CNO_BOOL(ns, name, section, key, title, fallback) values.ns##_##name = ns::name;
+#include "SettingsEntries.def"
+#undef CNO_FLOAT
+#undef CNO_BOOL
+		values.logLevel = static_cast<int>(debug::logLevel);
+		return values;
+	}
+
+	bool SaveSnapshot(const Snapshot& a_values)
+	{
+		std::ostringstream ini;
+		ini.imbue(std::locale::classic());
+		ini << std::setprecision(std::numeric_limits<float>::max_digits10);
+		std::string_view previousSection;
+		auto write = [&](std::string_view section, const char* key, auto value) {
+			if (previousSection != section) { ini << '\n' << '[' << section << "]\n"; previousSection = section; }
+			ini << key << " = " << value << '\n';
+		};
+#define CNO_FLOAT(ns, name, section, key, title, minimum, maximum, fallback) \
+		if (!std::isfinite(a_values.ns##_##name)) { return false; } \
+		write(section, key, a_values.ns##_##name);
+#define CNO_BOOL(ns, name, section, key, title, fallback) write(section, key, a_values.ns##_##name ? 1 : 0);
+#include "SettingsEntries.def"
+#undef CNO_FLOAT
+#undef CNO_BOOL
+		write("Debug", "uLogLevel", std::clamp(a_values.logLevel, 0, 6));
+		const std::filesystem::path destination(userIni);
+		std::error_code ec;
+		std::filesystem::create_directories(destination.parent_path(), ec);
+		if (ec) { return false; }
+		wchar_t temporary[MAX_PATH]{};
+		if (!GetTempFileNameW(destination.parent_path().c_str(), L"cno", 0, temporary)) { return false; }
+		struct TemporaryFile
+		{
+			const wchar_t* path;
+			~TemporaryFile() { DeleteFileW(path); }
+		} cleanup{ temporary };
+		bool written = false;
+		{
+			std::ofstream file(std::filesystem::path(temporary), std::ios::binary | std::ios::trunc);
+			file << ini.str();
+			file.flush();
+			file.close();
+			written = file.good();
+		}
+		if (written && MoveFileExW(temporary, destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			return true;
+		}
+		return false;
 	}
 }

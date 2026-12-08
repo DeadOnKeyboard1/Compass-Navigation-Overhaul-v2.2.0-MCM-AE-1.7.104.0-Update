@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Mostra le distanze degli indicatori usando unità metriche.
 $CNO_UseMetric_Title	Usa unità metriche
 $CNO_WalkingDelay_Desc	Ritardo prima di mostrare l’elenco missioni mentre si cammina.
 $CNO_WalkingDelay_Title	Ritardo camminata
+$CNO_SMF_PageMarkers	Indicatori
+$CNO_SMF_PageDiagnostics	Diagnostica
+$CNO_SMF_LogLevel	Livello di registro
+$CNO_SMF_Trace	Traccia
+$CNO_SMF_Debug	Debug
+$CNO_SMF_Info	Informazioni
+$CNO_SMF_Warning	Avviso
+$CNO_SMF_Error	Errore
+$CNO_SMF_Critical	Critico
+$CNO_SMF_Off	Disattivato
+$CNO_SMF_Save	Salva
+$CNO_SMF_Defaults	Ripristina predefiniti
+$CNO_SMF_Reload	Ricarica
+$CNO_SMF_Unsaved	Modifiche non salvate
+$CNO_SMF_Saved	Salvato
+$CNO_SMF_Reloaded	Impostazioni ricaricate
+$CNO_SMF_SaveFailed	Salvataggio non riuscito
+$CNO_SMF_TaskUnavailable	Interfaccia delle attività SKSE non disponibile

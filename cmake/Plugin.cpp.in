@@ -1,0 +1,11 @@
+#include "REL/Relocation.h"
+#include "SKSE/SKSE.h"
+
+SKSEPluginInfo(
+    .Version = REL::Version{ @PROJECT_VERSION_MAJOR@, @PROJECT_VERSION_MINOR@, @PROJECT_VERSION_PATCH@, 0 },
+    .Name = "CompassNavigationOverhaul"sv,
+    .Author = "alexsylex"sv,
+    .StructCompatibility = SKSE::StructCompatibility::Dependent,
+    .RuntimeCompatibility = { SKSE::VersionIndependence::AddressLibrary, true },
+    .MinimumSKSEVersion = REL::Version{ 2, 3, 1, 0 }
+)

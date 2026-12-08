@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Afficher les distances des marqueurs en unités métriques.
 $CNO_UseMetric_Title	Utiliser les unités métriques
 $CNO_WalkingDelay_Desc	Délai avant l’affichage de la liste des quêtes pendant la marche.
 $CNO_WalkingDelay_Title	Délai en marche
+$CNO_SMF_PageMarkers	Marqueurs
+$CNO_SMF_PageDiagnostics	Diagnostics
+$CNO_SMF_LogLevel	Niveau de journalisation
+$CNO_SMF_Trace	Trace
+$CNO_SMF_Debug	Débogage
+$CNO_SMF_Info	Info
+$CNO_SMF_Warning	Avertissement
+$CNO_SMF_Error	Erreur
+$CNO_SMF_Critical	Critique
+$CNO_SMF_Off	Désactivé
+$CNO_SMF_Save	Enregistrer
+$CNO_SMF_Defaults	Rétablir les valeurs par défaut
+$CNO_SMF_Reload	Recharger
+$CNO_SMF_Unsaved	Modifications non enregistrées
+$CNO_SMF_Saved	Enregistré
+$CNO_SMF_Reloaded	Paramètres rechargés
+$CNO_SMF_SaveFailed	Échec de l’enregistrement
+$CNO_SMF_TaskUnavailable	Interface de tâches SKSE indisponible

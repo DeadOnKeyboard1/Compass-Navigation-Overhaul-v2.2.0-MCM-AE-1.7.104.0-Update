@@ -56,3 +56,21 @@ $CNO_FocusDelay_Title	Focusing Delay
 $CNO_FocusDelay_Desc	Delay in seconds before showing details of a centered marker.
 $CNO_AngleKeepDetails_Title	Úhel zachování podrobností
 $CNO_AngleKeepDetails_Desc	Úhel, při kterém zůstanou podrobnosti již zaměřené značky viditelné.
+$CNO_SMF_PageMarkers	Značky
+$CNO_SMF_PageDiagnostics	Diagnostika
+$CNO_SMF_LogLevel	Úroveň protokolování
+$CNO_SMF_Trace	Trasování
+$CNO_SMF_Debug	Ladění
+$CNO_SMF_Info	Informace
+$CNO_SMF_Warning	Varování
+$CNO_SMF_Error	Chyba
+$CNO_SMF_Critical	Kritická
+$CNO_SMF_Off	Vypnuto
+$CNO_SMF_Save	Uložit
+$CNO_SMF_Defaults	Obnovit výchozí
+$CNO_SMF_Reload	Načíst znovu
+$CNO_SMF_Unsaved	Neuložené změny
+$CNO_SMF_Saved	Uloženo
+$CNO_SMF_Reloaded	Nastavení byla znovu načtena
+$CNO_SMF_SaveFailed	Uložení se nezdařilo
+$CNO_SMF_TaskUnavailable	Rozhraní úloh SKSE není dostupné

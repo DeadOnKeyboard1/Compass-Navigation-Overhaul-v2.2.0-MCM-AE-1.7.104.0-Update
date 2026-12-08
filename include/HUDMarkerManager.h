@@ -23,11 +23,11 @@ namespace CNO
 			int a_questAgeIndex, RE::TESObjectREFR* a_marker, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex);
 
 		void ProcessLocationMarker(RE::ExtraMapMarker* a_mapMarker, RE::TESObjectREFR* a_marker,
-			std::uint32_t a_markerIcon, std::uint32_t a_markerIndex, RE::HUDMarker::ScaleformData* a_markerData);
+			std::uint32_t a_markerIndex, RE::HUDMarker::ScaleformData* a_markerData);
 
-		void ProcessEnemyMarker(RE::Character* a_enemy, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex);
+		void ProcessEnemyMarker(RE::Character* a_enemy, std::uint32_t a_markerIndex);
 
-		void ProcessPlayerSetMarker(RE::TESObjectREFR* a_marker, std::uint32_t a_markerIcon, std::uint32_t a_markerIndex);
+		void ProcessPlayerSetMarker(RE::TESObjectREFR* a_marker, std::uint32_t a_markerIndex);
 
 		void SetMarkersExtraInfo();
 
@@ -37,12 +37,8 @@ namespace CNO
 
 		bool IsTheFocusedMarker(const RE::TESObjectREFR* a_marker) const
 		{
-			return focusedMarker && a_marker == focusedMarker->ref;
+			return focusedMarker && a_marker == focusedMarker->ref.get();
 		}
-
-		std::unique_ptr<Compass::Marker> GetMostCenteredMarker() const;
-
-		bool UpdateFocusedMarker();
 
 		float GetAngleBetween(const RE::PlayerCamera* a_playerCamera, const RE::TESObjectREFR* a_marker) const;
 
@@ -54,46 +50,30 @@ namespace CNO
 
 		void LogMarkerIndexDiagnostics(Compass* a_compass);
 
-		struct QuestPayloadEntry
-		{
-			std::uintptr_t quest = 0;
-			std::uintptr_t objective = 0;
-			std::uint32_t instanceID = 0;
-			std::uint32_t type = 0;
-			std::uint32_t objectiveOrder = 0;
-			int ageIndex = 0;
-			bool isInSameLocation = false;
-			std::string name;
-			std::string objectiveText;
-
-			bool operator==(const QuestPayloadEntry&) const = default;
-		};
-
-		std::vector<QuestPayloadEntry> BuildQuestPayload(const RE::TESObjectREFR* a_marker) const;
-		void RememberRenderedQuestPayload(RE::TESObjectREFR* a_marker, const std::vector<QuestPayloadEntry>& a_payload);
+		std::vector<QuestListEntry> BuildQuestPayload(RE::TESObjectREFR* a_marker,
+			const RE::BGSInstancedQuestObjective* a_resolvedObjective, const std::string& a_resolvedText) const;
+		void RememberRenderedQuestPayload(RE::TESObjectREFR* a_marker, std::vector<QuestListEntry> a_payload);
 		void InvalidateRenderedQuestPayload();
 
 		float timePreFocusingMarker = 0.0F;
 		float timeFocusingMarker = 0.0F;
 
 		std::vector<Compass::Marker> facedMarkers;
-		std::unique_ptr<Compass::Marker> preFocusedMarker;
-		std::unique_ptr<Compass::Marker> focusedMarker;
+		RE::NiPointer<RE::TESObjectREFR> preFocusedMarker;
+		std::optional<Compass::Marker> focusedMarker;
 
 		std::unordered_map<RE::TESObjectREFR*, std::unordered_map<RE::TESQuest*, QuestItem>> questItems;
 		std::unordered_map<RE::TESObjectREFR*, QuestItem> miscQuestItem;
 
 		RE::TESObjectREFR* renderedQuestPayloadMarker = nullptr;
-		std::vector<QuestPayloadEntry> renderedQuestPayload;
+		std::vector<QuestListEntry> renderedQuestPayload;
 		bool renderedQuestPayloadValid = false;
 
 		bool loggedMarkerCountMismatch = false;
 		bool loggedFocusedMarkerIndexMismatch = false;
 		bool loggedFocusedMarkerClipMismatch = false;
 
-		RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
-		RE::PlayerCamera* playerCamera = RE::PlayerCamera::GetSingleton();
-		RE::BSTimer* timeManager = RE::BSTimer::GetSingleton();
+		RE::PlayerCharacter* player = nullptr;
 
 		static const RE::TESFaction* LookupFaction(RE::FormID a_formID)
 		{

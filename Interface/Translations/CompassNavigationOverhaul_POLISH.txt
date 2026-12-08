@@ -56,3 +56,21 @@ $CNO_UseMetric_Desc	Wyświetla odległości znaczników w jednostkach metrycznyc
 $CNO_UseMetric_Title	Używaj jednostek metrycznych
 $CNO_WalkingDelay_Desc	Opóźnienie przed pokazaniem listy zadań podczas chodzenia.
 $CNO_WalkingDelay_Title	Opóźnienie chodu
+$CNO_SMF_PageMarkers	Znaczniki
+$CNO_SMF_PageDiagnostics	Diagnostyka
+$CNO_SMF_LogLevel	Poziom dziennika
+$CNO_SMF_Trace	Śledzenie
+$CNO_SMF_Debug	Debugowanie
+$CNO_SMF_Info	Informacje
+$CNO_SMF_Warning	Ostrzeżenie
+$CNO_SMF_Error	Błąd
+$CNO_SMF_Critical	Krytyczny
+$CNO_SMF_Off	Wyłączony
+$CNO_SMF_Save	Zapisz
+$CNO_SMF_Defaults	Przywróć domyślne
+$CNO_SMF_Reload	Wczytaj ponownie
+$CNO_SMF_Unsaved	Niezapisane zmiany
+$CNO_SMF_Saved	Zapisano
+$CNO_SMF_Reloaded	Wczytano ustawienia
+$CNO_SMF_SaveFailed	Zapis nie powiódł się
+$CNO_SMF_TaskUnavailable	Interfejs zadań SKSE jest niedostępny
